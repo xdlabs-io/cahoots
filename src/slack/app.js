@@ -434,6 +434,8 @@ export function createSlackHandlers({
  */
 export async function startSlackApp({
   dirs = [process.cwd()],
+  scanRoots = [],
+  bridgeFile = '',
   env = process.env,
   stderr = process.stderr,
   stdout = process.stdout,
@@ -494,10 +496,18 @@ export async function startSlackApp({
 
   const watchHandle = await startWatchFn({
     dirs: resolvedDirs,
+    scanRoots,
+    bridgeFile,
     env,
     stderr,
     stdout
   });
+
+  if (Array.isArray(watchHandle?.dirs)) {
+    for (const d of watchHandle.dirs) {
+      if (!resolvedDirs.includes(d)) resolvedDirs.push(d);
+    }
+  }
 
   if (stdout && typeof stdout.write === 'function') {
     stdout.write(`[cahoots:slack] Socket Mode active (git=${config.gitMode}) for ${resolvedDirs.length} dir(s)\n`);

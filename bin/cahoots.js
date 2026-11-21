@@ -13,6 +13,30 @@ import { startSlackApp } from '../src/slack/app.js';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
+function loadLocalEnv() {
+  const candidates = [
+    path.join(process.cwd(), '.env'),
+    path.join(__dirname, '..', '.env')
+  ];
+  for (const file of candidates) {
+    if (!fs.existsSync(file)) continue;
+    try {
+      const raw = fs.readFileSync(file, 'utf8');
+      for (const line of raw.split(/\r?\n/)) {
+        const trimmed = line.trim();
+        if (!trimmed || trimmed.startsWith('#')) continue;
+        const eq = trimmed.indexOf('=');
+        if (eq <= 0) continue;
+        const k = trimmed.slice(0, eq).trim();
+        const v = trimmed.slice(eq + 1).trim();
+        if (k && !(k in process.env)) {
+          process.env[k] = v;
+        }
+      }
+    } catch {}
+  }
+}
+
 // Read version dynamically from package.json
 let version = '0.2.0';
 try {
@@ -157,17 +181,28 @@ async function main() {
     return;
   }
 
-  // COMMAND: watch [--dir <path> ...]
+  // COMMAND: watch [--dir <path> ...] [--scan <root> ...] [--bridge <file>]
   if (command === 'watch') {
+    loadLocalEnv();
     const dirs = [];
+    const scanRoots = [];
+    let bridgeFile = '';
     for (let i = 1; i < args.length; i++) {
       if (args[i] === '--dir' && args[i + 1]) {
         dirs.push(path.resolve(args[i + 1]));
         i += 1;
+      } else if (args[i] === '--scan' && args[i + 1]) {
+        scanRoots.push(path.resolve(args[i + 1]));
+        i += 1;
+      } else if (args[i] === '--bridge' && args[i + 1]) {
+        bridgeFile = path.resolve(args[i + 1]);
+        i += 1;
       }
     }
     const handle = await startWatch({
-      dirs: dirs.length > 0 ? dirs : [projectDir]
+      dirs: dirs.length > 0 ? dirs : [projectDir],
+      scanRoots,
+      bridgeFile
     });
 
     const shutdown = () => {
@@ -179,17 +214,28 @@ async function main() {
     return;
   }
 
-  // COMMAND: slack [--dir <path> ...]
+  // COMMAND: slack [--dir <path> ...] [--scan <root> ...] [--bridge <file>]
   if (command === 'slack') {
+    loadLocalEnv();
     const dirs = [];
+    const scanRoots = [];
+    let bridgeFile = '';
     for (let i = 1; i < args.length; i++) {
       if (args[i] === '--dir' && args[i + 1]) {
         dirs.push(path.resolve(args[i + 1]));
         i += 1;
+      } else if (args[i] === '--scan' && args[i + 1]) {
+        scanRoots.push(path.resolve(args[i + 1]));
+        i += 1;
+      } else if (args[i] === '--bridge' && args[i + 1]) {
+        bridgeFile = path.resolve(args[i + 1]);
+        i += 1;
       }
     }
     const handle = await startSlackApp({
-      dirs: dirs.length > 0 ? dirs : [projectDir]
+      dirs: dirs.length > 0 ? dirs : [projectDir],
+      scanRoots,
+      bridgeFile
     });
 
     const shutdown = () => {

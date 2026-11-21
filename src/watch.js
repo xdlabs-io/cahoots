@@ -2,13 +2,36 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseLedger } from './parser.js';
 import { loadNotifyConfig, notify } from './notify/index.js';
+import { startBridgeWatch } from './notify/bridge.js';
+
+export function discoverLedgerDirs(scanRoots = []) {
+  const found = new Set();
+  for (const rawRoot of scanRoots) {
+    if (!rawRoot) continue;
+    const root = path.resolve(rawRoot);
+    if (!fs.existsSync(root)) continue;
+    if (fs.existsSync(path.join(root, 'CAHOOTS.md'))) found.add(root);
+    try {
+      for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
+        if (!entry.isDirectory() || entry.name.startsWith('.') || entry.name === 'node_modules') continue;
+        const sub = path.join(root, entry.name);
+        if (fs.existsSync(path.join(sub, 'CAHOOTS.md'))) found.add(sub);
+      }
+    } catch {}
+  }
+  return [...found];
+}
 
 /**
- * Watch one or more directories containing CAHOOTS.md and dispatch Slack notifications
- * on ledger changes. Never exits on parse or Slack errors.
+ * Watch one or more directories containing CAHOOTS.md (plus optional dynamic scanRoots
+ * and a shared Claude<->Antigravity bridge markdown file) and dispatch Slack notifications.
+ * Never exits on parse or Slack errors.
  */
 export async function startWatch({
   dirs = [process.cwd()],
+  scanRoots = [],
+  bridgeFile = '',
+  scanIntervalMs = 30000,
   env = process.env,
   debounceMs = 250,
   fetchFn,
@@ -17,13 +40,24 @@ export async function startWatch({
   timeoutMs,
   sleepFn
 } = {}) {
-  const resolvedDirs = (Array.isArray(dirs) && dirs.length > 0 ? dirs : [process.cwd()])
+  const envRoots = String(env.CAHOOTS_WATCH_ROOTS || '')
+    .split(/[;,]/)
+    .map(s => s.trim())
+    .filter(Boolean);
+  const resolvedScanRoots = [...new Set([...(scanRoots || []), ...envRoots].map(r => path.resolve(r)))];
+  const initialDirs = (Array.isArray(dirs) && dirs.length > 0 ? dirs : [process.cwd()])
     .map(d => path.resolve(d));
+  const discovered = discoverLedgerDirs(resolvedScanRoots);
+  const resolvedDirs = [...new Set([...initialDirs, ...discovered])];
 
+  const watchedSet = new Set();
   const watchers = [];
   const timers = new Set();
 
-  for (const dir of resolvedDirs) {
+  async function attachDir(dir) {
+    if (watchedSet.has(dir)) return;
+    watchedSet.add(dir);
+    if (!resolvedDirs.includes(dir)) resolvedDirs.push(dir);
     const ledgerPath = path.join(dir, 'CAHOOTS.md');
     const config = loadNotifyConfig(env, { projectDir: dir });
 
@@ -138,10 +172,47 @@ export async function startWatch({
     }
   }
 
+  for (const dir of [...resolvedDirs]) {
+    await attachDir(dir);
+  }
+
+  let rescanTimer = null;
+  if (resolvedScanRoots.length > 0 && scanIntervalMs > 0) {
+    rescanTimer = setInterval(() => {
+      for (const d of discoverLedgerDirs(resolvedScanRoots)) {
+        if (!watchedSet.has(d)) {
+          attachDir(d).catch(() => {});
+        }
+      }
+    }, scanIntervalMs);
+    rescanTimer.unref?.();
+  }
+
+  const effectiveBridge = bridgeFile || String(env.CAHOOTS_BRIDGE_FILE || '').trim();
+  let bridgeHandle = null;
+  if (effectiveBridge && fs.existsSync(effectiveBridge)) {
+    try {
+      bridgeHandle = await startBridgeWatch({
+        bridgeFile: effectiveBridge,
+        stateDir: resolvedDirs[0] || process.cwd(),
+        env,
+        debounceMs,
+        fetchFn,
+        stderr,
+        stdout
+      });
+    } catch (err) {
+      stderr.write(`[cahoots:bridge] Could not start bridge watch: ${err.message}\n`);
+    }
+  }
+
   return {
     dirs: resolvedDirs,
     watchers,
+    bridgeHandle,
     close() {
+      if (rescanTimer) clearInterval(rescanTimer);
+      try { bridgeHandle?.close(); } catch {}
       for (const timer of timers) {
         clearTimeout(timer);
       }
