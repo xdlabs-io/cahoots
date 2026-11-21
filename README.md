@@ -109,6 +109,38 @@ npx @xdlabs/cahoots propose "Adopt SQS for async ingest"
 
 ---
 
+## Slack Notifications
+
+Cahoots can post ledger events (`escalation`, `dissent`, `ruling`, `task_completed`, `proposal`, and optionally `stance`, `adr`) to a Slack channel using per-author bot tokens (`Claude`, `Gemini`, `Cahoots`). Notifications are opt-in and make zero network calls unless configured.
+
+### Environment Variables
+
+| Variable | Description |
+| :--- | :--- |
+| `CAHOOTS_SLACK_CHANNEL_ID` | Target Slack channel ID. |
+| `CAHOOTS_SLACK_TOKEN_CLAUDE` | Bot token for authors whose roster model starts with `Claude`. |
+| `CAHOOTS_SLACK_TOKEN_GEMINI` | Bot token for authors whose roster model starts with `Gemini`. |
+| `CAHOOTS_SLACK_TOKEN_CAHOOTS` | Fallback bot token and default for `@human` / other authors. |
+| `CAHOOTS_SLACK_BOT_MAP` | Optional handle overrides, e.g. `@architect=claude,@builder=gemini,@auditor=cahoots`. |
+| `CAHOOTS_SLACK_EVENTS` | Comma-separated event types (default: `escalation,dissent,ruling,task_completed,proposal`). |
+| `CAHOOTS_SLACK_LABEL` | Project label shown in message context (default: repo folder name). |
+
+Seen event keys are stored locally in `.cahoots/state/notify.json` (gitignored). On first run with no state file, Cahoots records a baseline of existing ledger entries and posts nothing.
+
+### Commands
+
+```bash
+# Watch one or more repositories for CAHOOTS.md changes
+npx @xdlabs/cahoots watch --dir ./repo-a --dir ./repo-b
+
+# One-shot diff between git refs (e.g. from a git hook)
+npx @xdlabs/cahoots notify --from HEAD~1 --to HEAD
+```
+
+When Slack env vars are set, `cahoots ui` also triggers notifications automatically and shares `.cahoots/state/notify.json` to prevent duplicates.
+
+---
+
 ## Claude Plugin & Slash Commands
 
 When installed as a Claude plugin, Cahoots provides built-in slash commands:

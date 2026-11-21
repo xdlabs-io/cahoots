@@ -2,9 +2,12 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { startServer, ensureLedgerFile, getLocalAuthorName } from '../src/server.js';
 import { parseLedger } from '../src/parser.js';
+import { startWatch } from '../src/watch.js';
+import { notify } from '../src/notify/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -32,18 +35,24 @@ function printHelp() {
     status                Display high-level telemetry of the CAHOOTS.md ledger
     propose <title>       Scaffold an architectural RFC/deliberation proposal
     init                  Initialize CAHOOTS.md in the current directory
+    watch                 Watch one or more CAHOOTS.md ledgers and notify Slack
+    notify                One-shot diff between git refs and notify Slack
     help                  Show this help message
 
-  \x1b[1mOPTIONS (ui):\x1b[0m
-    --port <number>       Local port to bind HTTP server (default: 3210)
-    --no-open             Do not automatically open the browser
-    --dir <path>          Project root directory (default: current working dir)
+  \x1b[1mOPTIONS:\x1b[0m
+    --port <number>       Local port to bind HTTP server (ui, default: 3210)
+    --no-open             Do not automatically open the browser (ui)
+    --dir <path>          Project root directory (repeatable for watch)
+    --from <git-ref>      Base git ref for notify (e.g. HEAD~1)
+    --to <git-ref>        Target git ref for notify (default: working copy)
 
   \x1b[1mEXAMPLES:\x1b[0m
     $ npx cahoots ui
     $ npx cahoots ui --port 4000
     $ npx cahoots status
     $ npx cahoots propose "Adopt SQS for async webhook ingest"
+    $ npx cahoots watch --dir ./repo-a --dir ./repo-b
+    $ npx cahoots notify --from HEAD~1 --to HEAD
 `);
 }
 
@@ -142,6 +151,105 @@ async function main() {
 
     fs.writeFileSync(filePath, raw, 'utf8');
     console.log(`\n  \x1b[32m✓ Created ${rfcId}: "${title}" in CAHOOTS.md\x1b[0m\n`);
+    return;
+  }
+
+  // COMMAND: watch [--dir <path> ...]
+  if (command === 'watch') {
+    const dirs = [];
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === '--dir' && args[i + 1]) {
+        dirs.push(path.resolve(args[i + 1]));
+        i += 1;
+      }
+    }
+    const handle = await startWatch({
+      dirs: dirs.length > 0 ? dirs : [projectDir]
+    });
+
+    const shutdown = () => {
+      handle.close();
+      process.exit(0);
+    };
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
+    return;
+  }
+
+  // COMMAND: notify --from <git-ref> [--to <git-ref>] [--dir <path>]
+  if (command === 'notify') {
+    let fromRef = '';
+    let toRef = '';
+    let targetDir = projectDir;
+
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === '--from' && args[i + 1]) {
+        fromRef = args[i + 1];
+        i += 1;
+      } else if (args[i] === '--to' && args[i + 1]) {
+        toRef = args[i + 1];
+        i += 1;
+      } else if (args[i] === '--dir' && args[i + 1]) {
+        targetDir = path.resolve(args[i + 1]);
+        i += 1;
+      }
+    }
+
+    if (!fromRef) {
+      console.error('\n  Usage: cahoots notify --from <git-ref> [--to <git-ref>] [--dir <path>]\n');
+      process.exitCode = 1;
+      return;
+    }
+
+    let prevRaw = '';
+    try {
+      prevRaw = execFileSync('git', ['show', `${fromRef}:CAHOOTS.md`], {
+        cwd: targetDir,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'pipe']
+      });
+    } catch {
+      prevRaw = '';
+    }
+
+    let nextRaw = '';
+    if (toRef) {
+      try {
+        nextRaw = execFileSync('git', ['show', `${toRef}:CAHOOTS.md`], {
+          cwd: targetDir,
+          encoding: 'utf8',
+          stdio: ['pipe', 'pipe', 'pipe']
+        });
+      } catch {
+        nextRaw = '';
+      }
+    } else {
+      const ledgerPath = path.join(targetDir, 'CAHOOTS.md');
+      if (fs.existsSync(ledgerPath)) {
+        nextRaw = fs.readFileSync(ledgerPath, 'utf8');
+      }
+    }
+
+    let gitSha = '';
+    try {
+      gitSha = execFileSync('git', ['rev-parse', '--short', toRef || 'HEAD'], {
+        cwd: targetDir,
+        encoding: 'utf8',
+        stdio: ['pipe', 'pipe', 'ignore']
+      }).trim();
+    } catch {
+      gitSha = '';
+    }
+
+    const result = await notify(prevRaw, nextRaw, {
+      projectDir: targetDir,
+      gitSha,
+      seedBaselineIfMissing: false
+    });
+
+    if (result.enabled) {
+      console.log(`cahoots notify: posted=${result.posted.length} failed=${result.failed.length} skipped=${result.skipped.length}`);
+    }
     return;
   }
 

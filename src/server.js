@@ -4,6 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { exec, execSync } from 'node:child_process';
 import { parseLedger, recordRulingInMarkdown, saveConfig, loadConfig } from './parser.js';
+import { loadNotifyConfig, notify } from './notify/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -116,6 +117,19 @@ export function startServer({ port = 3210, projectDir = process.cwd(), openBrows
   const ledgerPath = ensureLedgerFile(projectDir);
   const sseClients = new Set();
 
+  // Optional Slack notifier (fire-and-forget, shares .cahoots/state/notify.json)
+  const notifyConfig = loadNotifyConfig(process.env, { projectDir });
+  let lastNotifiedRaw = null;
+  if (notifyConfig.enabled) {
+    try {
+      const initialRaw = fs.readFileSync(ledgerPath, 'utf8');
+      lastNotifiedRaw = initialRaw;
+      notify(null, initialRaw, { projectDir, config: notifyConfig }).catch(() => {});
+    } catch {
+      // ignore initial read errors
+    }
+  }
+
   // Watch for disk updates to broadcast via SSE
   let watchTimeout = null;
   let watcher = null;
@@ -130,6 +144,16 @@ export function startServer({ port = 3210, projectDir = process.cwd(), openBrows
           const payload = JSON.stringify({ type: 'sync', ledger });
           for (const client of sseClients) {
             client.write(`data: ${payload}\n\n`);
+          }
+          if (notifyConfig.enabled) {
+            const prevRaw = lastNotifiedRaw;
+            notify(prevRaw, raw, { projectDir, config: notifyConfig })
+              .then((result) => {
+                if (result && (!result.failed || result.failed.length === 0)) {
+                  lastNotifiedRaw = raw;
+                }
+              })
+              .catch(() => {});
           }
         } catch {
           // ignore transient reads during rapid file write
