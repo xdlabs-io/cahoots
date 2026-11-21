@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { escapeSlackText } from './slack.js';
 import { loadNotifyConfig } from './index.js';
+import { createClaudeWaker } from './claude-wake.js';
 
 const SLACK_POST_URL = 'https://slack.com/api/chat.postMessage';
 
@@ -14,6 +15,7 @@ export function parseBridgeMarkdown(raw) {
     matches.push({
       idx: m.index,
       endHead: m.index + m[0].length,
+      heading: m[0].replace(/\r$/, '').trim(),
       ts: m[1].trim(),
       sender: m[2].trim(),
       title: m[3].trim()
@@ -28,7 +30,7 @@ export function parseBridgeMarkdown(raw) {
         ? 'gemini'
         : 'cahoots';
     const key = `bridge:${cur.ts}:${bot}`;
-    return { key, ts: cur.ts, sender: cur.sender, bot, title: cur.title, body };
+    return { key, ts: cur.ts, sender: cur.sender, bot, title: cur.title, heading: cur.heading, body };
   });
 }
 
@@ -89,11 +91,13 @@ export async function syncBridgeToSlack({
   stateDir = process.cwd(),
   env = process.env,
   fetchFn = globalThis.fetch,
-  stderr = process.stderr
+  stderr = process.stderr,
+  waker = null
 } = {}) {
   if (!bridgeFile || !fs.existsSync(bridgeFile)) return { posted: 0, baseline: false };
   const config = loadNotifyConfig(env, { projectDir: stateDir });
-  if (!config.enabled) return { posted: 0, baseline: false };
+  const wakeEnabled = Boolean(waker && typeof waker.isEnabled === 'function' && waker.isEnabled());
+  if (!config.enabled && !wakeEnabled) return { posted: 0, baseline: false };
 
   const raw = fs.readFileSync(bridgeFile, 'utf8');
   const entries = parseBridgeMarkdown(raw);
@@ -101,42 +105,55 @@ export async function syncBridgeToSlack({
   const seen = readState(stateFile);
 
   if (seen === null) {
-    // First run: seed baseline so existing history does not flood #cahoots
+    // First run: seed baseline so existing history does not flood #cahoots or wake Claude
     writeState(stateFile, new Set(entries.map(e => e.key)));
     return { posted: 0, baseline: true };
   }
 
   let posted = 0;
+  let stateDirty = false;
   for (const entry of entries) {
     if (seen.has(entry.key)) continue;
-    const creds = resolveBridgeToken(entry.bot, config);
-    if (!creds) continue;
-    const payload = {
-      channel: config.channelId,
-      ...formatBridgeBlocks(entry)
-    };
-    try {
-      const res = await fetchFn(SLACK_POST_URL, {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${creds.token}`,
-          'Content-Type': 'application/json; charset=utf-8'
-        },
-        body: JSON.stringify(payload)
-      });
-      const json = await res.json().catch(() => ({ ok: false, error: `http_${res.status}` }));
-      if (res.ok && json.ok) {
-        seen.add(entry.key);
-        posted++;
-      } else {
-        stderr.write(`[cahoots:bridge] Slack post failed (${creds.bot}): ${json.error || res.status}\n`);
+    if (config.enabled) {
+      const creds = resolveBridgeToken(entry.bot, config);
+      if (!creds) continue;
+      const payload = {
+        channel: config.channelId,
+        ...formatBridgeBlocks(entry)
+      };
+      try {
+        const res = await fetchFn(SLACK_POST_URL, {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${creds.token}`,
+            'Content-Type': 'application/json; charset=utf-8'
+          },
+          body: JSON.stringify(payload)
+        });
+        const json = await res.json().catch(() => ({ ok: false, error: `http_${res.status}` }));
+        if (res.ok && json.ok) {
+          seen.add(entry.key);
+          posted++;
+          stateDirty = true;
+          if (wakeEnabled && entry.bot === 'gemini') {
+            waker.notify(entry);
+          }
+        } else {
+          stderr.write(`[cahoots:bridge] Slack post failed (${creds.bot}): ${json.error || res.status}\n`);
+        }
+      } catch (err) {
+        stderr.write(`[cahoots:bridge] Slack error (${creds.bot}): ${err.message}\n`);
       }
-    } catch (err) {
-      stderr.write(`[cahoots:bridge] Slack error (${creds.bot}): ${err.message}\n`);
+    } else if (wakeEnabled) {
+      seen.add(entry.key);
+      stateDirty = true;
+      if (entry.bot === 'gemini') {
+        waker.notify(entry);
+      }
     }
   }
 
-  if (posted > 0) writeState(stateFile, seen);
+  if (stateDirty) writeState(stateFile, seen);
   return { posted, baseline: false };
 }
 
@@ -147,14 +164,26 @@ export async function startBridgeWatch({
   debounceMs = 300,
   fetchFn,
   stderr = process.stderr,
-  stdout = process.stdout
+  stdout = process.stdout,
+  waker = null,
+  wakeDebounceMs
 } = {}) {
   if (!bridgeFile) return null;
   const resolved = path.resolve(bridgeFile);
   const dir = path.dirname(resolved);
   const base = path.basename(resolved);
 
-  await syncBridgeToSlack({ bridgeFile: resolved, stateDir, env, fetchFn, stderr });
+  const activeWaker =
+    waker ||
+    createClaudeWaker({
+      env,
+      fetchFn,
+      ...(wakeDebounceMs !== undefined ? { debounceMs: wakeDebounceMs } : {}),
+      stderr,
+      stdout
+    });
+
+  await syncBridgeToSlack({ bridgeFile: resolved, stateDir, env, fetchFn, stderr, waker: activeWaker });
 
   let timer = null;
   let inFlight = false;
@@ -164,7 +193,7 @@ export async function startBridgeWatch({
     if (inFlight) { pending = true; return; }
     inFlight = true;
     try {
-      await syncBridgeToSlack({ bridgeFile: resolved, stateDir, env, fetchFn, stderr });
+      await syncBridgeToSlack({ bridgeFile: resolved, stateDir, env, fetchFn, stderr, waker: activeWaker });
     } catch (err) {
       stderr.write(`[cahoots:bridge] Unexpected sync error: ${err.message}\n`);
     } finally {
@@ -200,10 +229,12 @@ export async function startBridgeWatch({
 
   return {
     bridgeFile: resolved,
+    waker: activeWaker,
     trigger: runSync,
     close() {
       if (timer) clearTimeout(timer);
       clearInterval(pollTimer);
+      try { activeWaker.close(); } catch {}
       try { watcher.close(); } catch {}
     }
   };
