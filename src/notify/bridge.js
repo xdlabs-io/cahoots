@@ -1,9 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { escapeSlackText } from './slack.js';
 import { loadNotifyConfig } from './index.js';
 import { createClaudeWaker } from './claude-wake.js';
 import { maybeArchiveBridge } from './bridge-archive.js';
+import {
+  formatBridgeSlackMessages,
+  DEFAULT_COLLAPSE_CHARS,
+  DEFAULT_COLLAPSE_LINES
+} from './format.js';
 
 const SLACK_POST_URL = 'https://slack.com/api/chat.postMessage';
 const DEFAULT_ARCHIVE_INTERVAL_MS = 60 * 60 * 1000;
@@ -78,32 +82,12 @@ function resolveBridgeToken(bot, config) {
   return null;
 }
 
-function formatBridgeBlocks(entry) {
-  const safeTitle = escapeSlackText(entry.title);
-  const safeSender = escapeSlackText(entry.sender);
-  const bodySnippet = entry.body.length > 1400 ? `${entry.body.slice(0, 1400)}...` : entry.body;
-  const safeBody = escapeSlackText(bodySnippet);
-  const blocks = [
-    {
-      type: 'section',
-      text: {
-        type: 'mrkdwn',
-        text: `*${safeTitle}*${safeBody ? `\n${safeBody}` : ''}`
-      }
-    },
-    {
-      type: 'context',
-      elements: [
-        {
-          type: 'mrkdwn',
-          text: `${safeSender} · ${escapeSlackText(entry.ts)} · Bridge: claude-antigravity-bridge.md`
-        }
-      ]
-    }
-  ];
+function resolveCollapseOptions(env) {
+  const chars = Number.parseInt(String(env?.CAHOOTS_SLACK_COLLAPSE_CHARS || ''), 10);
+  const lines = Number.parseInt(String(env?.CAHOOTS_SLACK_COLLAPSE_LINES || ''), 10);
   return {
-    text: `${entry.sender}: ${entry.title}`,
-    blocks
+    collapseChars: Number.isFinite(chars) && chars > 0 ? chars : DEFAULT_COLLAPSE_CHARS,
+    collapseLines: Number.isFinite(lines) && lines > 0 ? lines : DEFAULT_COLLAPSE_LINES
   };
 }
 
@@ -131,6 +115,7 @@ export async function syncBridgeToSlack({
     return { posted: 0, baseline: true };
   }
 
+  const collapseOpts = resolveCollapseOptions(env);
   let posted = 0;
   let stateDirty = false;
   for (const entry of entries) {
@@ -138,9 +123,10 @@ export async function syncBridgeToSlack({
     if (config.enabled) {
       const creds = resolveBridgeToken(entry.bot, config);
       if (!creds) continue;
+      const formatted = formatBridgeSlackMessages(entry, collapseOpts);
       const payload = {
         channel: config.channelId,
-        ...formatBridgeBlocks(entry)
+        ...formatted.main
       };
       try {
         const res = await fetchFn(SLACK_POST_URL, {
@@ -156,6 +142,36 @@ export async function syncBridgeToSlack({
           seen.add(entry.key);
           posted++;
           stateDirty = true;
+
+          // If entry was collapsed, post full formatted details in thread under the main card
+          const parentTs = json.ts ? String(json.ts) : '';
+          if (parentTs && formatted.threadReplies.length > 0) {
+            for (const reply of formatted.threadReplies) {
+              try {
+                const replyRes = await fetchFn(SLACK_POST_URL, {
+                  method: 'POST',
+                  headers: {
+                    Authorization: `Bearer ${creds.token}`,
+                    'Content-Type': 'application/json; charset=utf-8'
+                  },
+                  body: JSON.stringify({
+                    channel: config.channelId,
+                    thread_ts: parentTs,
+                    ...reply
+                  })
+                });
+                const replyJson = await replyRes.json().catch(() => ({ ok: false, error: `http_${replyRes.status}` }));
+                if (!replyRes.ok || !replyJson.ok) {
+                  stderr.write(
+                    `[cahoots:bridge] Slack thread reply failed (${creds.bot}): ${replyJson.error || replyRes.status}\n`
+                  );
+                }
+              } catch (replyErr) {
+                stderr.write(`[cahoots:bridge] Slack thread error (${creds.bot}): ${replyErr.message}\n`);
+              }
+            }
+          }
+
           if (wakeEnabled && entry.bot === 'gemini') {
             waker.notify(entry);
           }
