@@ -3,8 +3,17 @@ import path from 'node:path';
 import { escapeSlackText } from './slack.js';
 import { loadNotifyConfig } from './index.js';
 import { createClaudeWaker } from './claude-wake.js';
+import { maybeArchiveBridge } from './bridge-archive.js';
 
 const SLACK_POST_URL = 'https://slack.com/api/chat.postMessage';
+const DEFAULT_ARCHIVE_INTERVAL_MS = 60 * 60 * 1000;
+
+function resolveAutoArchive(autoArchive, env) {
+  if (typeof autoArchive === 'boolean') return autoArchive;
+  const raw = String(env?.CAHOOTS_BRIDGE_ARCHIVE || '').trim().toLowerCase();
+  if (raw === 'off' || raw === 'false' || raw === '0') return false;
+  return true;
+}
 
 export function parseBridgeMarkdown(raw) {
   if (!raw) return [];
@@ -166,12 +175,17 @@ export async function startBridgeWatch({
   stderr = process.stderr,
   stdout = process.stdout,
   waker = null,
-  wakeDebounceMs
+  wakeDebounceMs,
+  autoArchive,
+  archiveIntervalMs = DEFAULT_ARCHIVE_INTERVAL_MS,
+  nowFn = () => new Date(),
+  keepMinEntries
 } = {}) {
   if (!bridgeFile) return null;
   const resolved = path.resolve(bridgeFile);
   const dir = path.dirname(resolved);
   const base = path.basename(resolved);
+  const archiveEnabled = resolveAutoArchive(autoArchive, env);
 
   const activeWaker =
     waker ||
@@ -188,6 +202,9 @@ export async function startBridgeWatch({
   let timer = null;
   let inFlight = false;
   let pending = false;
+  let archiveInFlight = false;
+  let suppressWatchUntil = 0;
+  let lastMtimeMs = 0;
 
   async function runSync() {
     if (inFlight) { pending = true; return; }
@@ -202,17 +219,64 @@ export async function startBridgeWatch({
     }
   }
 
+  async function runArchiveCheck() {
+    if (!archiveEnabled || archiveInFlight) {
+      return { archived: 0, skipped: true, reason: archiveEnabled ? 'busy' : 'disabled' };
+    }
+    archiveInFlight = true;
+    suppressWatchUntil = Date.now() + 2000;
+    try {
+      const res = await maybeArchiveBridge({
+        bridgeFile: resolved,
+        stateDir,
+        now: nowFn(),
+        ...(keepMinEntries !== undefined ? { keepMinEntries } : {})
+      });
+      try { lastMtimeMs = fs.statSync(resolved).mtimeMs; } catch {}
+      if (res && !res.skipped && res.archived > 0) {
+        if (timer) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        suppressWatchUntil = Date.now() + Math.max(debounceMs + 150, 300);
+        if (stdout && typeof stdout.write === 'function') {
+          stdout.write(
+            `[cahoots:bridge] Archived ${res.archived} entries into Bridge Archive (${res.months.join(', ')})\n`
+          );
+        }
+        if (res.concurrentAppends > 0) {
+          await runSync();
+        }
+      } else {
+        suppressWatchUntil = 0;
+      }
+      return res;
+    } catch (err) {
+      suppressWatchUntil = 0;
+      stderr.write(`[cahoots:bridge] Archive check error: ${err.message}\n`);
+      return { archived: 0, skipped: true, error: err.message };
+    } finally {
+      archiveInFlight = false;
+    }
+  }
+
+  if (archiveEnabled) {
+    await runArchiveCheck();
+  }
+
+  try { lastMtimeMs = fs.statSync(resolved).mtimeMs; } catch {}
+
   const watcher = fs.watch(dir, (_eventType, filename) => {
     if (filename && path.basename(String(filename)) !== base) return;
+    if (archiveInFlight || Date.now() < suppressWatchUntil) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => { timer = null; runSync(); }, debounceMs);
   });
   watcher.on('error', err => stderr.write(`[cahoots:bridge] Watcher error: ${err.message}\n`));
 
   // Polling fallback (3s) so atomic rewrites or synced vault files are never missed on Windows
-  let lastMtimeMs = 0;
-  try { lastMtimeMs = fs.statSync(resolved).mtimeMs; } catch {}
   const pollTimer = setInterval(() => {
+    if (archiveInFlight || Date.now() < suppressWatchUntil) return;
     try {
       const mtime = fs.statSync(resolved).mtimeMs;
       if (mtime !== lastMtimeMs) {
@@ -223,6 +287,12 @@ export async function startBridgeWatch({
   }, 3000);
   pollTimer.unref?.();
 
+  // Hourly timer to check for 1st-of-month rollover
+  const archiveTimer = archiveEnabled
+    ? setInterval(() => { void runArchiveCheck(); }, archiveIntervalMs)
+    : null;
+  archiveTimer?.unref?.();
+
   if (stdout && typeof stdout.write === 'function') {
     stdout.write(`[cahoots:bridge] Mirroring ${resolved} -> Slack\n`);
   }
@@ -231,9 +301,11 @@ export async function startBridgeWatch({
     bridgeFile: resolved,
     waker: activeWaker,
     trigger: runSync,
+    checkArchive: runArchiveCheck,
     close() {
       if (timer) clearTimeout(timer);
       clearInterval(pollTimer);
+      if (archiveTimer) clearInterval(archiveTimer);
       try { activeWaker.close(); } catch {}
       try { watcher.close(); } catch {}
     }
