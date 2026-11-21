@@ -601,3 +601,115 @@ export async function appendBridgeEntry({
     releaseLock(lockPath);
   }
 }
+
+/**
+ * One-time idempotent migration under the exclusive bridge lock:
+ * stamps every legacy unstamped entry heading with `[B-XXXXXX h_xxxxxxxx]`
+ * in current order so IDs survive monthly archive rollovers without shifting.
+ * Leaves all entry bodies, line endings, headers, and already-stamped headings untouched.
+ */
+export async function stampLegacyBridgeEntries({
+  bridgeFile,
+  staleLockMs = DEFAULT_STALE_LOCK_MS,
+  lockTimeoutMs = DEFAULT_LOCK_TIMEOUT_MS
+} = {}) {
+  if (!bridgeFile) {
+    throw new Error('bridgeFile is required for stampLegacyBridgeEntries');
+  }
+  const resolvedBridge = path.resolve(bridgeFile);
+  if (!fs.existsSync(resolvedBridge)) {
+    return {
+      ok: true,
+      skipped: true,
+      reason: 'missing_bridge_file',
+      stamped: 0,
+      alreadyStamped: 0,
+      beforeCount: 0,
+      afterCount: 0,
+      headId: null
+    };
+  }
+
+  const lockPath = `${resolvedBridge}.lock`;
+  const locked = await acquireLock(lockPath, { staleLockMs, lockTimeoutMs });
+  if (!locked) {
+    throw new Error(`Could not acquire bridge lock within ${lockTimeoutMs}ms: ${lockPath}`);
+  }
+
+  try {
+    const rawBefore = fs.readFileSync(resolvedBridge, 'utf8');
+    const parsedBefore = parseBridgeEntries(rawBefore);
+    const beforeCount = parsedBefore.entries.length;
+    const unstampedCount = parsedBefore.entries.filter(e => !e.stamped).length;
+    const alreadyStamped = beforeCount - unstampedCount;
+
+    if (unstampedCount === 0) {
+      return {
+        ok: true,
+        skipped: true,
+        reason: 'already_stamped',
+        stamped: 0,
+        alreadyStamped,
+        beforeCount,
+        afterCount: beforeCount,
+        headId: parsedBefore.headId
+      };
+    }
+
+    const re = new RegExp(ENTRY_HEADING_RE.source, 'gm');
+    const pieces = [];
+    let lastIndex = 0;
+    let entryIdx = 0;
+    let m;
+
+    while ((m = re.exec(rawBefore)) !== null) {
+      const entry = parsedBefore.entries[entryIdx++];
+      if (!entry) {
+        throw new Error('Bridge heading alignment mismatch during legacy stamp migration');
+      }
+      pieces.push(rawBefore.slice(lastIndex, m.index));
+      if (entry.stamped) {
+        pieces.push(m[0]);
+      } else {
+        const trailingCr = m[0].endsWith('\r') ? '\r' : '';
+        const cleanTitle = m[5].replace(/\r$/, '');
+        pieces.push(`## [${m[1]}] [${entry.id} ${entry.hash}] ${m[4]}: ${cleanTitle}${trailingCr}`);
+      }
+      lastIndex = m.index + m[0].length;
+    }
+    pieces.push(rawBefore.slice(lastIndex));
+
+    const nextRaw = pieces.join('');
+    const parsedAfter = parseBridgeEntries(nextRaw);
+
+    if (parsedAfter.entries.length !== beforeCount) {
+      throw new Error(
+        `Legacy stamp count mismatch: before=${beforeCount}, after=${parsedAfter.entries.length}`
+      );
+    }
+
+    for (let i = 0; i < beforeCount; i++) {
+      const a = parsedBefore.entries[i];
+      const b = parsedAfter.entries[i];
+      if (!b.stamped || b.id !== a.id || b.hash !== a.hash || b.body !== a.body) {
+        throw new Error(
+          `Legacy stamp verification failed at index ${i} (${a.id}): id/hash/body mismatch`
+        );
+      }
+    }
+
+    atomicWriteFileSync(resolvedBridge, nextRaw);
+
+    return {
+      ok: true,
+      skipped: false,
+      stamped: unstampedCount,
+      alreadyStamped,
+      beforeCount,
+      afterCount: parsedAfter.entries.length,
+      headId: parsedAfter.headId
+    };
+  } finally {
+    releaseLock(lockPath);
+  }
+}

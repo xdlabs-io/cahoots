@@ -13,7 +13,8 @@ import {
   parseBridgeEntries,
   readBridgeDelta,
   readWatermarks,
-  sanitizeBridgeBody
+  sanitizeBridgeBody,
+  stampLegacyBridgeEntries
 } from '../src/notify/bridge-delta.js';
 import { parseBridgeMarkdown } from '../src/notify/bridge.js';
 import { archiveBridge } from '../src/notify/bridge-archive.js';
@@ -367,6 +368,99 @@ test('benchmark: delta read vs full raw read token/byte savings', async () => {
     assert.ok(afterBytes < beforeBytes * 0.15, 'Expected >85% reduction on 1-unread delta read');
     assert.equal(deltaRes.newCount, 1);
     assert.equal(deltaRes.entries[0].id, 'B-000025');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('stampLegacyBridgeEntries keeps IDs stable across monthly rollover + watermark resume', async () => {
+  const tmp = makeTmpDir();
+  try {
+    const bridgeFile = path.join(tmp, 'claude-antigravity-bridge.md');
+    const legacyBlocks = [];
+    // 10 legacy unstamped entries in Oct 2026
+    for (let i = 1; i <= 10; i++) {
+      const day = String(10 + i).padStart(2, '0');
+      legacyBlocks.push(
+        `## [2026-10-${day}T10:00:00Z] From Claude: Oct legacy #${i}\nLegacy body line ${i} with exact text.`
+      );
+    }
+    // 4 legacy unstamped entries in Nov 2026
+    for (let i = 11; i <= 14; i++) {
+      const day = String(i).padStart(2, '0');
+      legacyBlocks.push(
+        `## [2026-11-${day}T10:00:00Z] From Antigravity (Gemini): Nov legacy #${i}\nLegacy body line ${i} with exact text.`
+      );
+    }
+    // 1 already-stamped entry at position 15
+    const body15 = 'Already stamped latest Nov entry.';
+    const hash15 = computeEntryHash(body15);
+    legacyBlocks.push(
+      `## [2026-11-21T21:00:00Z] [B-000015 ${hash15}] From Claude: Stamped #15\n${body15}`
+    );
+
+    fs.writeFileSync(
+      bridgeFile,
+      `# Claude <-> Antigravity Shared Bridge\n\n${legacyBlocks.join('\n\n')}\n`,
+      'utf8'
+    );
+
+    // 1. One-time migration under lock
+    const mig = await stampLegacyBridgeEntries({ bridgeFile });
+    assert.equal(mig.ok, true);
+    assert.equal(mig.skipped, false);
+    assert.equal(mig.beforeCount, 15);
+    assert.equal(mig.afterCount, 15);
+    assert.equal(mig.stamped, 14);
+    assert.equal(mig.alreadyStamped, 1);
+    assert.equal(mig.headId, 'B-000015');
+
+    // Second call is an idempotent no-op
+    const mig2 = await stampLegacyBridgeEntries({ bridgeFile });
+    assert.equal(mig2.skipped, true);
+    assert.equal(mig2.stamped, 0);
+
+    // 2. Watermark set at B-000015
+    markBridgeRead({ bridgeFile, reader: 'claude', entryId: 'B-000015' });
+    const beforeRollover = readBridgeDelta({ bridgeFile, reader: 'claude' });
+    assert.equal(beforeRollover.newCount, 0);
+    assert.equal(beforeRollover.entries.length, 0);
+
+    // 3. Monthly rollover moves Oct entries out, keeping last 5 (B-000011..B-000015)
+    const rollover = await archiveBridge({
+      bridgeFile,
+      stateDir: tmp,
+      now: new Date('2026-12-01T00:05:00Z'),
+      keepMinEntries: 5
+    });
+    assert.equal(rollover.skipped, false);
+    assert.equal(rollover.archived, 10);
+    assert.equal(rollover.kept, 5);
+
+    // Kept live entries retain their exact non-shifted IDs (B-000011..B-000015)
+    const parsedAfterRollover = parseBridgeEntries(fs.readFileSync(bridgeFile, 'utf8'));
+    assert.deepEqual(
+      parsedAfterRollover.entries.map(e => e.id),
+      ['B-000011', 'B-000012', 'B-000013', 'B-000014', 'B-000015']
+    );
+
+    // 4. Append one new entry after rollover -> gets B-000016
+    const appended = await appendBridgeEntry({
+      bridgeFile,
+      sender: 'From Antigravity (Gemini)',
+      title: 'Post-rollover update',
+      body: 'Only this new entry should be returned.',
+      now: '2026-12-01T01:00:00Z'
+    });
+    assert.equal(appended.entryId, 'B-000016');
+
+    // 5. Delta read returns EXACTLY the single new entry B-000016
+    const afterRollover = readBridgeDelta({ bridgeFile, reader: 'claude' });
+    assert.equal(afterRollover.newCount, 1);
+    assert.equal(afterRollover.updatedCount, 0);
+    assert.equal(afterRollover.entries.length, 1);
+    assert.equal(afterRollover.entries[0].id, 'B-000016');
+    assert.equal(afterRollover.entries[0].title, 'Post-rollover update');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }
