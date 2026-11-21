@@ -17,7 +17,7 @@ function resolveAutoArchive(autoArchive, env) {
 
 export function parseBridgeMarkdown(raw) {
   if (!raw) return [];
-  const re = /^## \[([^\]]+)\] (From [^:]+): (.*)$/gm;
+  const re = /^## \[([^\]]+)\](?:\s+\[(B-\d{6,})\s+(h_[0-9a-f]{8})\])?\s+(From [^:]+): (.*)$/gm;
   const matches = [];
   let m;
   while ((m = re.exec(raw)) !== null) {
@@ -26,8 +26,10 @@ export function parseBridgeMarkdown(raw) {
       endHead: m.index + m[0].length,
       heading: m[0].replace(/\r$/, '').trim(),
       ts: m[1].trim(),
-      sender: m[2].trim(),
-      title: m[3].trim()
+      entryId: m[2] ? m[2].trim().toUpperCase() : null,
+      hash: m[3] ? m[3].trim().toLowerCase() : null,
+      sender: m[4].trim(),
+      title: m[5].trim()
     });
   }
   return matches.map((cur, i) => {
@@ -39,7 +41,17 @@ export function parseBridgeMarkdown(raw) {
         ? 'gemini'
         : 'cahoots';
     const key = `bridge:${cur.ts}:${bot}`;
-    return { key, ts: cur.ts, sender: cur.sender, bot, title: cur.title, heading: cur.heading, body };
+    return {
+      key,
+      entryId: cur.entryId,
+      hash: cur.hash,
+      ts: cur.ts,
+      sender: cur.sender,
+      bot,
+      title: cur.title,
+      heading: cur.heading,
+      body
+    };
   });
 }
 

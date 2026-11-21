@@ -9,8 +9,9 @@ export const ARCHIVE_DIR_NAME = 'Bridge Archive';
 export const ARCHIVE_POINTER_LINE =
   '- **Archive**: Older months are archived in `Bridge Archive/claude-antigravity-bridge-YYYY-MM.md`';
 
-const ENTRY_HEADING_RE = /^## \[([^\]]+)\] (From [^:]+): (.*)$/gm;
+const ENTRY_HEADING_RE = /^## \[([^\]]+)\](?:\s+\[(B-\d{6,})\s+(h_[0-9a-f]{8})\])?\s+(From [^:]+): (.*)$/gm;
 const YEAR_MONTH_RE = /^(\d{4}-\d{2})\b/;
+const DIGEST_HEADING = '## Decisions & State Digest';
 
 export function formatYearMonth(date = new Date()) {
   const d = date instanceof Date ? date : new Date(date);
@@ -39,8 +40,10 @@ export function parseBridgeDocument(raw) {
       endHead: m.index + m[0].length,
       heading: m[0].replace(/\r$/, '').trim(),
       ts: m[1].trim(),
-      sender: m[2].trim(),
-      title: m[3].trim()
+      entryId: m[2] ? m[2].trim().toUpperCase() : null,
+      hash: m[3] ? m[3].trim().toLowerCase() : null,
+      sender: m[4].trim(),
+      title: m[5].trim()
     });
   }
 
@@ -62,6 +65,8 @@ export function parseBridgeDocument(raw) {
     const month = extractEntryMonth(cur.ts);
     return {
       key,
+      entryId: cur.entryId,
+      hash: cur.hash,
       ts: cur.ts,
       month,
       sender: cur.sender,
@@ -99,6 +104,88 @@ export function ensureArchiveHeaderPointer(header, eol = '\n') {
   }
 
   return `${ARCHIVE_POINTER_LINE}${eol}${eol}${trimmed}${eol}${eol}`;
+}
+
+function extractExistingDigestMonths(header) {
+  const months = new Map();
+  const re = /^\s*-\s+`(\d{4}-\d{2})`:\s+(\d+)\s+entries\b/gm;
+  let m;
+  while ((m = re.exec(String(header || ''))) !== null) {
+    months.set(m[1], parseInt(m[2], 10));
+  }
+  return months;
+}
+
+function collectPendingItems(entries, maxItems = 8) {
+  const pending = [];
+  const seen = new Set();
+  for (const entry of entries) {
+    const lines = String(entry.body || '').split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) continue;
+      if (/^-\s+\[\s\]\s+/.test(line) || /^(?:PENDING|TODO|OPEN|NEXT)\s*:/i.test(line)) {
+        const cleaned = line.replace(/^-\s+\[\s\]\s+/, '').trim();
+        if (cleaned && !seen.has(cleaned)) {
+          seen.add(cleaned);
+          pending.push(cleaned);
+          if (pending.length >= maxItems) return pending;
+        }
+      }
+    }
+  }
+  return pending;
+}
+
+/**
+ * Write or update a concise `## Decisions & State Digest` section in the live
+ * bridge header so cold sessions immediately see archived months, key titles,
+ * and open/pending items.
+ */
+export function updateDecisionsAndStateDigest(
+  header,
+  { archivedMonthTotals = new Map(), archivedEntries = [], keptEntries = [], updatedAt = new Date(), eol = '\n' } = {}
+) {
+  const rawHeader = String(header || '');
+  const mergedMonths = extractExistingDigestMonths(rawHeader);
+  for (const [month, count] of archivedMonthTotals.entries()) {
+    mergedMonths.set(month, count);
+  }
+
+  // Strip any existing digest block so repeated rollovers update in-place
+  const digestIdx = rawHeader.search(/^## Decisions & State Digest\b/m);
+  const baseHeader = (digestIdx === -1 ? rawHeader : rawHeader.slice(0, digestIdx)).trimEnd();
+
+  const sortedMonths = [...mergedMonths.keys()].sort();
+  const recentDecisions = archivedEntries
+    .slice(-8)
+    .map(e => `- [${e.month || 'unknown'}] ${e.title}`);
+  const pendingItems = collectPendingItems([...archivedEntries, ...keptEntries], 8);
+  const stamp = (updatedAt instanceof Date ? updatedAt : new Date(updatedAt)).toISOString().slice(0, 10);
+
+  const digestLines = [
+    DIGEST_HEADING,
+    `_Auto-updated on rollover (${stamp}). Cold sessions should read this digest before scanning full history._`,
+    '',
+    '### Archived Months',
+    ...(sortedMonths.length > 0
+      ? sortedMonths.map(
+          m => `- \`${m}\`: ${mergedMonths.get(m)} entries (\`${ARCHIVE_DIR_NAME}/claude-antigravity-bridge-${m}.md\`)`
+        )
+      : ['- None yet']),
+    '',
+    '### Key Archived Decisions & Titles',
+    ...(recentDecisions.length > 0 ? recentDecisions : ['- None']),
+    '',
+    '### Open / Pending Items',
+    ...(pendingItems.length > 0 ? pendingItems.map(item => `- [ ] ${item}`) : ['- None'])
+  ];
+
+  const digestBlock = digestLines.join(eol);
+  if (!baseHeader) {
+    return `${digestBlock}${eol}${eol}`;
+  }
+  return `${baseHeader}${eol}${eol}${digestBlock}${eol}${eol}`;
 }
 
 export function formatBridgeDocument(header, entries, eol = '\n') {
@@ -367,6 +454,7 @@ export async function archiveBridge({
 
     const sortedMonths = [...byMonth.keys()].sort();
     const archiveFiles = [];
+    const archivedMonthTotals = new Map();
     let newlyArchivedCount = 0;
     let alreadyArchivedCount = 0;
 
@@ -413,6 +501,7 @@ export async function archiveBridge({
         }
       }
 
+      archivedMonthTotals.set(month, verifiedArchive.length);
       archiveFiles.push(archivePath);
     }
 
@@ -428,7 +517,14 @@ export async function archiveBridge({
 
     const finalLiveEntries = [...toKeep, ...concurrentAppends];
     const headerWithPointer = ensureArchiveHeaderPointer(docLatest.header, docLatest.eol);
-    const nextLiveContent = formatBridgeDocument(headerWithPointer, finalLiveEntries, docLatest.eol);
+    const headerWithDigest = updateDecisionsAndStateDigest(headerWithPointer, {
+      archivedMonthTotals,
+      archivedEntries: toArchive,
+      keptEntries: finalLiveEntries,
+      updatedAt: now,
+      eol: docLatest.eol
+    });
+    const nextLiveContent = formatBridgeDocument(headerWithDigest, finalLiveEntries, docLatest.eol);
 
     // Entry conservation check BEFORE swapping live file
     const verifiedLiveEntries = parseBridgeMarkdown(nextLiveContent);
