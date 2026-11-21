@@ -180,6 +180,20 @@ export async function startBridgeWatch({
   });
   watcher.on('error', err => stderr.write(`[cahoots:bridge] Watcher error: ${err.message}\n`));
 
+  // Polling fallback (3s) so atomic rewrites or synced vault files are never missed on Windows
+  let lastMtimeMs = 0;
+  try { lastMtimeMs = fs.statSync(resolved).mtimeMs; } catch {}
+  const pollTimer = setInterval(() => {
+    try {
+      const mtime = fs.statSync(resolved).mtimeMs;
+      if (mtime !== lastMtimeMs) {
+        lastMtimeMs = mtime;
+        runSync();
+      }
+    } catch {}
+  }, 3000);
+  pollTimer.unref?.();
+
   if (stdout && typeof stdout.write === 'function') {
     stdout.write(`[cahoots:bridge] Mirroring ${resolved} -> Slack\n`);
   }
@@ -189,6 +203,7 @@ export async function startBridgeWatch({
     trigger: runSync,
     close() {
       if (timer) clearTimeout(timer);
+      clearInterval(pollTimer);
       try { watcher.close(); } catch {}
     }
   };
