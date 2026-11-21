@@ -123,14 +123,16 @@ test('First run on existing ledger seeds baseline and posts nothing; restart rep
     assert.equal(calls.length, 0);
     assert.equal(fs.existsSync(getNotifyStatePath(tmpDir)), true);
 
-    // 2. Append an escalation and trigger watcher: posts once via Gemini bot
+    // 2. Append an escalation and trigger watcher: posts escalation via Gemini bot + Cahoots ruling prompt in thread
     const updatedMd = LEDGER_BASE.replace('## Task Board', `${ESCALATION_SNIPPET}\n## Task Board`);
     fs.writeFileSync(ledgerPath, updatedMd, 'utf8');
     await w1.watchers[0].trigger();
 
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
     assert.equal(calls[0].init.headers.Authorization, 'Bearer test-token-gemini');
     assert.equal(calls[0].body.channel, 'C123456');
+    assert.equal(calls[1].init.headers.Authorization, 'Bearer test-token-cahoots');
+    assert.equal(calls[1].body.thread_ts, '1700000000.000100');
 
     w1.close();
 
@@ -143,7 +145,7 @@ test('First run on existing ledger seeds baseline and posts nothing; restart rep
       stdout: silent,
       stderr: silent
     });
-    assert.equal(calls.length, 1);
+    assert.equal(calls.length, 2);
     w2.close();
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -212,8 +214,10 @@ test('Bot choice resolves Claude, Gemini, Cahoots, overrides, and fallback', asy
   );
 
   assert.deepEqual(res.posted, ['escalation:RFC-002:@builder:2026-11-21T10:00:00Z']);
-  assert.equal(calls.length, 1);
+  assert.equal(calls.length, 2);
   assert.equal(calls[0].init.headers.Authorization, 'Bearer test-token-cahoots');
+  assert.equal(calls[1].init.headers.Authorization, 'Bearer test-token-cahoots');
+  assert.equal(calls[1].body.thread_ts, '1700000000.000100');
   const contextBlock = calls[0].body.blocks.find(b => b.type === 'context');
   assert.ok(contextBlock.elements[0].text.includes('@builder'));
 
@@ -333,7 +337,7 @@ test('Slack failures (500, ok:false, invalid_auth, timeout) warn without leaking
       fetchFn: makeOkFetch(okCalls)
     });
     assert.equal(resOk.posted.length, 1);
-    assert.equal(okCalls.length, 1);
+    assert.equal(okCalls.length, 2);
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

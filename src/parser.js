@@ -211,6 +211,10 @@ export function parseLedger(markdown = '') {
           currentDelib.humanRuling.decision = trimmed.replace('- Decision:', '').trim();
           continue;
         }
+        if (currentDelib.humanRuling && trimmed.startsWith('- Via:')) {
+          currentDelib.humanRuling.via = trimmed.replace('- Via:', '').trim();
+          continue;
+        }
       }
     }
 
@@ -276,16 +280,35 @@ export function parseLedger(markdown = '') {
 }
 
 /**
+ * Compute the next sequential ADR id (max existing ADR + 1, zero-padded to 3 digits).
+ */
+function nextSequentialAdrId(markdown) {
+  const parsed = parseLedger(markdown);
+  let maxNum = 0;
+  for (const adr of parsed.adrs) {
+    const match = String(adr.id || '').match(/^ADR-(\d+)$/i);
+    if (match) {
+      const n = Number.parseInt(match[1], 10);
+      if (Number.isFinite(n) && n > maxNum) {
+        maxNum = n;
+      }
+    }
+  }
+  return `ADR-${String(maxNum + 1).padStart(3, '0')}`;
+}
+
+/**
  * Apply a Human Ruling into markdown atomically
  */
-export function recordRulingInMarkdown(markdown, { rfcId, rulingText, optionKey, author = '@human', date = new Date().toISOString() }) {
+export function recordRulingInMarkdown(markdown, { rfcId, rulingText, optionKey, author = '@human', date = new Date().toISOString(), via }) {
   const lines = markdown.split(/\r?\n/);
-  const targetHeader = `### ${rfcId}`;
+  const escapedId = String(rfcId).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const headerRe = new RegExp(`^###\\s+${escapedId}(?:\\s*:|\\s|$)`, 'i');
   let startIndex = -1;
   let nextHeaderIndex = lines.length;
 
   for (let i = 0; i < lines.length; i++) {
-    if (lines[i].trim().toLowerCase().startsWith(targetHeader.toLowerCase())) {
+    if (headerRe.test(lines[i].trim())) {
       startIndex = i;
       break;
     }
@@ -315,14 +338,18 @@ export function recordRulingInMarkdown(markdown, { rfcId, rulingText, optionKey,
     `- **HUMAN RULING** [${author} | ${date}]:`,
     `  - Decision: ${rulingText.trim()}`
   ];
+  if (via) {
+    rulingBlock.push(`  - Via: ${String(via).trim()}`);
+  }
 
   // Insert before next header
   lines.splice(nextHeaderIndex, 0, ...rulingBlock, '');
 
-  // Also append to Decision Log (ADR)
+  // Also append to Decision Log (ADR) with sequential numbering (max existing ADR + 1, 3-digit padded)
   const adrHeaderIndex = lines.findIndex(l => l.trim().startsWith('## Decision Log') || l.trim().startsWith('## Decisions'));
   const adrDate = date.split('T')[0];
-  const adrLine = `- **ADR-${String(Date.now()).slice(-3)}** (${adrDate}): ${rulingText.trim()}. Binding ruling by ${author} on ${rfcId}.`;
+  const adrId = nextSequentialAdrId(markdown);
+  const adrLine = `- **${adrId}** (${adrDate}): ${rulingText.trim()}. Binding ruling by ${author} on ${rfcId}.`;
 
   if (adrHeaderIndex !== -1) {
     lines.splice(adrHeaderIndex + 1, 0, adrLine);

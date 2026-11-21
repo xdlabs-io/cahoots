@@ -152,6 +152,73 @@ export function formatSlackMessage(event, { label = '', gitSha = '' } = {}) {
   };
 }
 
+/**
+ * Format the Cahoots bot ruling prompt reply posted in an escalation's thread.
+ * Includes one button per escalation option plus a "Custom ruling" button.
+ */
+export function formatRulingPromptMessage(event, { projectDir = '' } = {}) {
+  const rfcId = event.rfcId || 'RFC';
+  const safeRfcId = escapeSlackText(rfcId);
+  const titleSuffix = event.title ? ` — ${escapeSlackText(truncateLine(event.title, 120))}` : '';
+  const options = Array.isArray(event.options) ? event.options : [];
+
+  const elements = [];
+  for (const opt of options) {
+    const key = String(opt.key || '').trim().toUpperCase();
+    if (!key) continue;
+    const label = truncateLine(opt.label || `Option ${key}`, 200);
+    elements.push({
+      type: 'button',
+      action_id: `cahoots_rule_option_${key}`,
+      text: {
+        type: 'plain_text',
+        text: truncateLine(`[${key}] ${label}`, 75),
+        emoji: false
+      },
+      value: JSON.stringify({
+        rfcId,
+        optionKey: key,
+        optionLabel: label,
+        dir: projectDir
+      })
+    });
+  }
+
+  elements.push({
+    type: 'button',
+    action_id: 'cahoots_rule_custom',
+    text: {
+      type: 'plain_text',
+      text: 'Custom ruling',
+      emoji: false
+    },
+    value: JSON.stringify({
+      rfcId,
+      dir: projectDir
+    })
+  });
+
+  const blocks = [
+    {
+      type: 'section',
+      text: {
+        type: 'mrkdwn',
+        text: `*Rule on ${safeRfcId}*${titleSuffix}`
+      }
+    },
+    {
+      type: 'actions',
+      block_id: 'cahoots_rule_actions',
+      elements
+    }
+  ];
+
+  return {
+    text: `Rule on ${safeRfcId}`,
+    blocks
+  };
+}
+
 function scrubSecret(message, secret) {
   let text = String(message || '');
   if (secret) {
@@ -194,8 +261,59 @@ async function sendSlackRequest({ fetchFn, token, payload, timeoutMs }) {
   }
 }
 
+async function postSlackMessageWithRetry({ fetchFn, token, payload, timeoutMs, sleepFn }) {
+  let attempt = 0;
+  let lastError = null;
+
+  while (attempt < 2) {
+    attempt += 1;
+    try {
+      const res = await sendSlackRequest({ fetchFn, token, payload, timeoutMs });
+
+      if (res.status === 429 && attempt === 1) {
+        const retryAfterHeader = res.headers?.get ? res.headers.get('retry-after') : null;
+        const retrySeconds = Number.parseFloat(retryAfterHeader);
+        const delayMs = Number.isFinite(retrySeconds) && retrySeconds >= 0 ? retrySeconds * 1000 : 1000;
+        await sleepFn(delayMs);
+        continue;
+      }
+
+      if (!res.ok) {
+        lastError = `http_${res.status}`;
+        break;
+      }
+
+      let body = null;
+      try {
+        body = await res.json();
+      } catch {
+        lastError = 'invalid_json';
+        break;
+      }
+
+      if (!body || body.ok !== true) {
+        lastError = (body && body.error) ? String(body.error) : 'unknown_error';
+        break;
+      }
+
+      return { ok: true, body };
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        lastError = 'timeout';
+      } else {
+        lastError = scrubSecret(err?.message || 'network_error', token);
+      }
+      break;
+    }
+  }
+
+  return { ok: false, error: scrubSecret(lastError || 'unknown_error', token) };
+}
+
 /**
  * Post an array of events to Slack via chat.postMessage.
+ * Threads subsequent events for an RFC under its first message and posts
+ * a Cahoots bot ruling prompt with buttons in each escalation thread.
  * Never throws on Slack/network errors; logs warnings to stderr without tokens.
  */
 export async function postEvents(
@@ -205,20 +323,25 @@ export async function postEvents(
     fetchFn = globalThis.fetch,
     stderr = process.stderr,
     timeoutMs = DEFAULT_TIMEOUT_MS,
-    sleepFn = defaultSleep
+    sleepFn = defaultSleep,
+    slackState = null
   } = {}
 ) {
   const posted = [];
   const failed = [];
   const skipped = [];
+  const threads = slackState && typeof slackState.threads === 'object' && slackState.threads
+    ? slackState.threads
+    : {};
+  let slackStateChanged = false;
 
   if (!Array.isArray(events) || events.length === 0) {
-    return { posted, failed, skipped };
+    return { posted, failed, skipped, threads, slackStateChanged };
   }
 
   const channelId = (config?.channelId || '').trim();
   if (!channelId) {
-    return { posted, failed, skipped: events.map(e => e.key) };
+    return { posted, failed, skipped: events.map(e => e.key), threads, slackStateChanged };
   }
 
   for (const event of events) {
@@ -239,68 +362,91 @@ export async function postEvents(
       gitSha: config.gitSha || ''
     });
 
+    const existingThread = event.rfcId ? threads[event.rfcId] : null;
     const payload = {
       channel: channelId,
       text: message.text,
       blocks: message.blocks
     };
-
-    let attempt = 0;
-    let lastError = null;
-    let succeeded = false;
-
-    while (attempt < 2) {
-      attempt += 1;
-      try {
-        const res = await sendSlackRequest({ fetchFn, token, payload, timeoutMs });
-
-        if (res.status === 429 && attempt === 1) {
-          const retryAfterHeader = res.headers?.get ? res.headers.get('retry-after') : null;
-          const retrySeconds = Number.parseFloat(retryAfterHeader);
-          const delayMs = Number.isFinite(retrySeconds) && retrySeconds >= 0 ? retrySeconds * 1000 : 1000;
-          await sleepFn(delayMs);
-          continue;
-        }
-
-        if (!res.ok) {
-          lastError = `http_${res.status}`;
-          break;
-        }
-
-        let body = null;
-        try {
-          body = await res.json();
-        } catch {
-          lastError = 'invalid_json';
-          break;
-        }
-
-        if (!body || body.ok !== true) {
-          lastError = (body && body.error) ? String(body.error) : 'unknown_error';
-          break;
-        }
-
-        succeeded = true;
-        break;
-      } catch (err) {
-        if (err && err.name === 'AbortError') {
-          lastError = 'timeout';
-        } else {
-          lastError = scrubSecret(err?.message || 'network_error', token);
-        }
-        break;
-      }
+    if (existingThread && existingThread.ts) {
+      payload.thread_ts = existingThread.ts;
     }
 
-    if (succeeded) {
+    const sendRes = await postSlackMessageWithRetry({
+      fetchFn,
+      token,
+      payload,
+      timeoutMs,
+      sleepFn
+    });
+
+    if (sendRes.ok) {
       posted.push(event.key);
+
+      const postedTs = sendRes.body?.ts ? String(sendRes.body.ts) : '';
+      if (event.rfcId && postedTs) {
+        if (!threads[event.rfcId]) {
+          threads[event.rfcId] = {
+            ts: postedTs,
+            bot,
+            channel: channelId
+          };
+          slackStateChanged = true;
+        } else if (!threads[event.rfcId].channel) {
+          threads[event.rfcId].channel = channelId;
+          slackStateChanged = true;
+        }
+      }
+
+      // For escalations, reply in thread with Cahoots ruling prompt buttons when Cahoots token is set
+      const cahootsToken = (config.tokens?.cahoots || '').trim();
+      if (event.type === 'escalation' && event.rfcId && cahootsToken) {
+        const threadTs = threads[event.rfcId]?.ts || postedTs;
+        const promptMsg = formatRulingPromptMessage(event, {
+          projectDir: config.projectDir || ''
+        });
+        const promptPayload = {
+          channel: channelId,
+          text: promptMsg.text,
+          blocks: promptMsg.blocks
+        };
+        if (threadTs) {
+          promptPayload.thread_ts = threadTs;
+        }
+
+        const promptRes = await postSlackMessageWithRetry({
+          fetchFn,
+          token: cahootsToken,
+          payload: promptPayload,
+          timeoutMs,
+          sleepFn
+        });
+
+        if (promptRes.ok && promptRes.body?.ts) {
+          const prevEntry = threads[event.rfcId] || {
+            ts: threadTs || String(promptRes.body.ts),
+            bot
+          };
+          threads[event.rfcId] = {
+            ...prevEntry,
+            channel: channelId,
+            promptTs: String(promptRes.body.ts)
+          };
+          slackStateChanged = true;
+        } else if (!promptRes.ok) {
+          const hint = formatSetupHint(promptRes.error, 'cahoots', channelId);
+          stderr.write(
+            `[cahoots:slack] Failed to post ruling prompt for ${event.rfcId} via bot "cahoots" (${promptRes.error}).${hint}\n`
+          );
+        }
+      }
     } else {
-      const safeError = scrubSecret(lastError || 'unknown_error', token);
+      const safeError = sendRes.error;
       const hint = formatSetupHint(safeError, bot, channelId);
       stderr.write(`[cahoots:slack] Failed to post ${event.key} via bot "${bot}" (${safeError}).${hint}\n`);
       failed.push({ key: event.key, error: safeError, bot });
     }
   }
 
-  return { posted, failed, skipped };
+  return { posted, failed, skipped, threads, slackStateChanged };
 }

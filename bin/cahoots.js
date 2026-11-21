@@ -8,6 +8,7 @@ import { startServer, ensureLedgerFile, getLocalAuthorName } from '../src/server
 import { parseLedger } from '../src/parser.js';
 import { startWatch } from '../src/watch.js';
 import { notify } from '../src/notify/index.js';
+import { startSlackApp } from '../src/slack/app.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -36,13 +37,14 @@ function printHelp() {
     propose <title>       Scaffold an architectural RFC/deliberation proposal
     init                  Initialize CAHOOTS.md in the current directory
     watch                 Watch one or more CAHOOTS.md ledgers and notify Slack
+    slack                 Run Slack Socket Mode ruling listener + ledger watcher
     notify                One-shot diff between git refs and notify Slack
     help                  Show this help message
 
   \x1b[1mOPTIONS:\x1b[0m
     --port <number>       Local port to bind HTTP server (ui, default: 3210)
     --no-open             Do not automatically open the browser (ui)
-    --dir <path>          Project root directory (repeatable for watch)
+    --dir <path>          Project root directory (repeatable for watch/slack)
     --from <git-ref>      Base git ref for notify (e.g. HEAD~1)
     --to <git-ref>        Target git ref for notify (default: working copy)
 
@@ -52,6 +54,7 @@ function printHelp() {
     $ npx cahoots status
     $ npx cahoots propose "Adopt SQS for async webhook ingest"
     $ npx cahoots watch --dir ./repo-a --dir ./repo-b
+    $ npx cahoots slack --dir ./repo-a
     $ npx cahoots notify --from HEAD~1 --to HEAD
 `);
 }
@@ -170,6 +173,29 @@ async function main() {
     const shutdown = () => {
       handle.close();
       process.exit(0);
+    };
+    process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
+    return;
+  }
+
+  // COMMAND: slack [--dir <path> ...]
+  if (command === 'slack') {
+    const dirs = [];
+    for (let i = 1; i < args.length; i++) {
+      if (args[i] === '--dir' && args[i + 1]) {
+        dirs.push(path.resolve(args[i + 1]));
+        i += 1;
+      }
+    }
+    const handle = await startSlackApp({
+      dirs: dirs.length > 0 ? dirs : [projectDir]
+    });
+
+    const shutdown = () => {
+      Promise.resolve(handle.close())
+        .catch(() => {})
+        .finally(() => process.exit(0));
     };
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);

@@ -124,8 +124,12 @@ Cahoots can post ledger events (`escalation`, `dissent`, `ruling`, `task_complet
 | `CAHOOTS_SLACK_BOT_MAP` | Optional handle overrides, e.g. `@architect=claude,@builder=gemini,@auditor=cahoots`. |
 | `CAHOOTS_SLACK_EVENTS` | Comma-separated event types (default: `escalation,dissent,ruling,task_completed,proposal`). |
 | `CAHOOTS_SLACK_LABEL` | Project label shown in message context (default: repo folder name). |
+| `CAHOOTS_SLACK_APP_TOKEN` | App-level Socket Mode token for `cahoots slack` (Cahoots app). |
+| `CAHOOTS_SLACK_RULER_ID` | Slack user ID authorized to submit rulings via `/cahoots-rule` or buttons. |
+| `CAHOOTS_SLACK_TEAM_ID` | Slack workspace/team ID authorized for rulings. |
+| `CAHOOTS_RULING_GIT` | Git mode after Slack rulings: `off`, `commit`, or `commit-push` (default: `commit-push`). |
 
-Seen event keys are stored locally in `.cahoots/state/notify.json` (gitignored). On first run with no state file, Cahoots records a baseline of existing ledger entries and posts nothing.
+Seen event keys are stored locally in `.cahoots/state/notify.json` and RFC thread timestamps in `.cahoots/state/slack.json` (both gitignored). On first run with no state file, Cahoots records a baseline of existing ledger entries and posts nothing.
 
 ### Commands
 
@@ -133,9 +137,19 @@ Seen event keys are stored locally in `.cahoots/state/notify.json` (gitignored).
 # Watch one or more repositories for CAHOOTS.md changes
 npx @xdlabs/cahoots watch --dir ./repo-a --dir ./repo-b
 
+# Run Slack Socket Mode ruling listener (/cahoots-rule, option buttons, custom modal) + watcher
+npx @xdlabs/cahoots slack --dir ./repo-a
+
 # One-shot diff between git refs (e.g. from a git hook)
 npx @xdlabs/cahoots notify --from HEAD~1 --to HEAD
 ```
+
+### Ruling from Slack
+
+When `cahoots slack` is running (requires optional dependency `@slack/bolt`):
+- Events for the same RFC are threaded under its first Slack message.
+- Escalations receive a threaded **Rule on `<RFC-id>`** reply from the Cahoots bot with option buttons (`[A]`, `[B]`, ...) and a **Custom ruling** modal button.
+- `/cahoots-rule <RFC-id> [option] <text>` records a binding `@human` ruling (`Via: slack`), commits only `CAHOOTS.md`, pushes the current branch (retrying once after `git pull --rebase` if rejected, never force-pushing), and updates the ruling prompt with the pushed short SHA.
 
 When Slack env vars are set, `cahoots ui` also triggers notifications automatically and shares `.cahoots/state/notify.json` to prevent duplicates.
 

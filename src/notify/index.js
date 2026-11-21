@@ -10,6 +10,44 @@ export function getNotifyStatePath(projectDir = process.cwd()) {
   return path.join(path.resolve(projectDir), '.cahoots', 'state', 'notify.json');
 }
 
+export function getSlackStatePath(projectDir = process.cwd()) {
+  return path.join(path.resolve(projectDir), '.cahoots', 'state', 'slack.json');
+}
+
+export function loadSlackState(statePath) {
+  if (!fs.existsSync(statePath)) {
+    return { threads: {} };
+  }
+  try {
+    const data = JSON.parse(fs.readFileSync(statePath, 'utf8'));
+    const threads = data && typeof data.threads === 'object' && data.threads && !Array.isArray(data.threads)
+      ? { ...data.threads }
+      : {};
+    return { threads };
+  } catch {
+    return { threads: {} };
+  }
+}
+
+export function saveSlackState(statePath, state) {
+  const dir = path.dirname(statePath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const payload = JSON.stringify(
+    {
+      version: 1,
+      updatedAt: new Date().toISOString(),
+      threads: state?.threads || {}
+    },
+    null,
+    2
+  );
+  const tmpPath = `${statePath}.${process.pid}.${Date.now()}.tmp`;
+  fs.writeFileSync(tmpPath, payload, 'utf8');
+  fs.renameSync(tmpPath, statePath);
+}
+
 /**
  * Load Slack notification configuration from environment variables.
  * Notifications are disabled unless a channel ID and at least one bot token are set.
@@ -135,11 +173,14 @@ export async function notify(prevRaw, nextRaw, ctx = {}) {
   }
 
   const gitSha = ctx.gitSha !== undefined ? ctx.gitSha : getShortGitSha(projectDir);
+  const slackStatePath = ctx.slackStatePath || getSlackStatePath(projectDir);
+  const slackState = loadSlackState(slackStatePath);
 
   const result = await postEvents(
     eventsToPost,
     {
       ...config,
+      projectDir: path.resolve(projectDir),
       roster: nextLedger.roster || [],
       gitSha
     },
@@ -147,9 +188,19 @@ export async function notify(prevRaw, nextRaw, ctx = {}) {
       fetchFn: ctx.fetchFn,
       stderr: ctx.stderr,
       timeoutMs: ctx.timeoutMs,
-      sleepFn: ctx.sleepFn
+      sleepFn: ctx.sleepFn,
+      slackState
     }
   );
+
+  if (result.slackStateChanged) {
+    const latestSlackState = loadSlackState(slackStatePath);
+    latestSlackState.threads = {
+      ...latestSlackState.threads,
+      ...slackState.threads
+    };
+    saveSlackState(slackStatePath, latestSlackState);
+  }
 
   if (result.posted.length > 0) {
     // Re-read state before saving to minimize lost updates if companion + watcher run concurrently
