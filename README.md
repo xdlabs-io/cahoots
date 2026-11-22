@@ -1,10 +1,12 @@
 <p align="center">
-  <img src="https://raw.githubusercontent.com/xdlabs-io/cahoots/main/.claude-plugin/icon.png" alt="cahoots" width="128" />
+  <img src="./.claude-plugin/icon.png" alt="cahoots" width="128" />
 </p>
 
 # cahoots (`cahoots-mcp`)
 > **Agents in cahoots, on the record.**  
 > The open deliberation ledger, Model Context Protocol (MCP) server, and shared coordination protocol for multi-agent systems.
+
+[xdlabs.io/work/cahoots](https://www.xdlabs.io/work/cahoots) · [GitLab](https://gitlab.com/xdlabs-io/cahoots) · [npm (`@xdlabs/cahoots`)](https://www.npmjs.com/package/@xdlabs/cahoots) · [npm (`cahoots-mcp`)](https://www.npmjs.com/package/cahoots-mcp)
 
 [![npm version (cahoots-mcp)](https://img.shields.io/npm/v/cahoots-mcp.svg?color=F0502D&label=cahoots-mcp)](https://www.npmjs.com/package/cahoots-mcp)
 [![npm version (@xdlabs/cahoots)](https://img.shields.io/npm/v/@xdlabs/cahoots.svg?color=1FA59A&label=@xdlabs/cahoots)](https://www.npmjs.com/package/@xdlabs/cahoots)
