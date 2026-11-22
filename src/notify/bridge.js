@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { loadNotifyConfig } from './index.js';
 import { createClaudeWaker } from './claude-wake.js';
+import { createAgyWaker } from './agy-wake.js';
 import { maybeArchiveBridge } from './bridge-archive.js';
 import {
   formatBridgeSlackMessages,
@@ -97,12 +98,16 @@ export async function syncBridgeToSlack({
   env = process.env,
   fetchFn = globalThis.fetch,
   stderr = process.stderr,
-  waker = null
+  waker = null,
+  agyWaker = null
 } = {}) {
   if (!bridgeFile || !fs.existsSync(bridgeFile)) return { posted: 0, baseline: false };
   const config = loadNotifyConfig(env, { projectDir: stateDir });
   const wakeEnabled = Boolean(waker && typeof waker.isEnabled === 'function' && waker.isEnabled());
-  if (!config.enabled && !wakeEnabled) return { posted: 0, baseline: false };
+  const agyWakeEnabled = Boolean(
+    agyWaker && typeof agyWaker.isEnabled === 'function' && agyWaker.isEnabled()
+  );
+  if (!config.enabled && !wakeEnabled && !agyWakeEnabled) return { posted: 0, baseline: false };
 
   const raw = fs.readFileSync(bridgeFile, 'utf8');
   const entries = parseBridgeMarkdown(raw);
@@ -175,17 +180,23 @@ export async function syncBridgeToSlack({
           if (wakeEnabled && entry.bot === 'gemini') {
             waker.notify(entry);
           }
+          if (agyWakeEnabled && entry.bot === 'claude') {
+            agyWaker.notify(entry);
+          }
         } else {
           stderr.write(`[cahoots:bridge] Slack post failed (${creds.bot}): ${json.error || res.status}\n`);
         }
       } catch (err) {
         stderr.write(`[cahoots:bridge] Slack error (${creds.bot}): ${err.message}\n`);
       }
-    } else if (wakeEnabled) {
+    } else if (wakeEnabled || agyWakeEnabled) {
       seen.add(entry.key);
       stateDirty = true;
-      if (entry.bot === 'gemini') {
+      if (wakeEnabled && entry.bot === 'gemini') {
         waker.notify(entry);
+      }
+      if (agyWakeEnabled && entry.bot === 'claude') {
+        agyWaker.notify(entry);
       }
     }
   }
@@ -203,7 +214,9 @@ export async function startBridgeWatch({
   stderr = process.stderr,
   stdout = process.stdout,
   waker = null,
+  agyWaker = null,
   wakeDebounceMs,
+  agyWakeDebounceMs,
   autoArchive,
   archiveIntervalMs = DEFAULT_ARCHIVE_INTERVAL_MS,
   nowFn = () => new Date(),
@@ -225,7 +238,25 @@ export async function startBridgeWatch({
       stdout
     });
 
-  await syncBridgeToSlack({ bridgeFile: resolved, stateDir, env, fetchFn, stderr, waker: activeWaker });
+  const activeAgyWaker =
+    agyWaker ||
+    createAgyWaker({
+      env,
+      bridgeFile: resolved,
+      ...(agyWakeDebounceMs !== undefined ? { debounceMs: agyWakeDebounceMs } : {}),
+      stderr,
+      stdout
+    });
+
+  await syncBridgeToSlack({
+    bridgeFile: resolved,
+    stateDir,
+    env,
+    fetchFn,
+    stderr,
+    waker: activeWaker,
+    agyWaker: activeAgyWaker
+  });
 
   let timer = null;
   let inFlight = false;
@@ -238,7 +269,15 @@ export async function startBridgeWatch({
     if (inFlight) { pending = true; return; }
     inFlight = true;
     try {
-      await syncBridgeToSlack({ bridgeFile: resolved, stateDir, env, fetchFn, stderr, waker: activeWaker });
+      await syncBridgeToSlack({
+        bridgeFile: resolved,
+        stateDir,
+        env,
+        fetchFn,
+        stderr,
+        waker: activeWaker,
+        agyWaker: activeAgyWaker
+      });
     } catch (err) {
       stderr.write(`[cahoots:bridge] Unexpected sync error: ${err.message}\n`);
     } finally {
@@ -328,6 +367,7 @@ export async function startBridgeWatch({
   return {
     bridgeFile: resolved,
     waker: activeWaker,
+    agyWaker: activeAgyWaker,
     trigger: runSync,
     checkArchive: runArchiveCheck,
     close() {
@@ -335,6 +375,7 @@ export async function startBridgeWatch({
       clearInterval(pollTimer);
       if (archiveTimer) clearInterval(archiveTimer);
       try { activeWaker.close(); } catch {}
+      try { activeAgyWaker.close(); } catch {}
       try { watcher.close(); } catch {}
     }
   };
