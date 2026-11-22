@@ -66,6 +66,7 @@ export function createAgyWaker({
   const enabled = isTruthyFlag(env?.CAHOOTS_AGY_WAKE);
   const bin = String(env?.CAHOOTS_AGY_BIN || 'agy').trim() || 'agy';
   const cwd = String(env?.CAHOOTS_AGY_CWD || '').trim() || process.cwd();
+  const mode = String(env?.CAHOOTS_AGY_MODE || 'auto').trim() || 'auto';
 
   let timer = null;
   let pendingHeading = null;
@@ -130,7 +131,7 @@ export function createAgyWaker({
 
       let child;
       try {
-        child = spawnFn(bin, ['-p', prompt], {
+        child = spawnFn(bin, ['--mode', mode, '-p', prompt], {
           cwd,
           shell: false,
           stdio: 'ignore',
