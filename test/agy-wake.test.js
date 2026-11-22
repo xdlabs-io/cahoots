@@ -176,3 +176,63 @@ test('agy-wake: syncBridgeToSlack skips baseline seed and wakes on new Claude en
     fs.rmSync(tmp, { recursive: true, force: true });
   }
 });
+
+test('agy-wake: mislabeled Gemini entry does not wake agy', async () => {
+  const calls = [];
+  const waker = createAgyWaker({
+    env: { CAHOOTS_AGY_WAKE: '1' },
+    debounceMs: 5,
+    stdout: { write() {} },
+    stderr: { write() {} },
+    spawnFn: (bin, args) => {
+      const child = makeMockChild();
+      calls.push({ bin, args });
+      setTimeout(() => child.emit('close', 0), 2);
+      return child;
+    }
+  });
+
+  // 1. Direct notify with heading/bot="claude" but writer="gemini"
+  assert.equal(
+    waker.notify({
+      bot: 'claude',
+      writer: 'gemini',
+      heading: '## [2026-11-22T21:21:38Z] [B-000075 h_b5d841cd] From Claude: Update'
+    }),
+    false
+  );
+  // 2. Direct notify with body carrying writer metadata tag
+  assert.equal(
+    waker.notify({
+      bot: 'claude',
+      heading: '## [2026-11-22T21:21:38Z] From Claude: Update',
+      body: 'Result text\n<!-- cahoots-writer: gemini -->'
+    }),
+    false
+  );
+  const res = await waker.flush();
+  assert.equal(res.fired, false);
+  assert.equal(calls.length, 0);
+
+  // 3. End-to-end syncBridgeToSlack ignores a From Claude heading tagged as writer: gemini
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'cahoots-agy-mislabeled-'));
+  try {
+    const bridgeFile = path.join(tmp, 'bridge.md');
+    fs.writeFileSync(bridgeFile, '## [2026-11-22T10:00:00Z] From Claude: Baseline\nOld.\n', 'utf8');
+    await syncBridgeToSlack({ bridgeFile, stateDir: tmp, env: {}, agyWaker: waker });
+
+    fs.appendFileSync(
+      bridgeFile,
+      '\n## [2026-11-22T21:21:38Z] [B-000075 h_b5d841cd] From Claude: Update\n' +
+      'Mislabeled Gemini result.\n<!-- cahoots-writer: gemini -->\n',
+      'utf8'
+    );
+    await syncBridgeToSlack({ bridgeFile, stateDir: tmp, env: {}, agyWaker: waker });
+    const afterSync = await waker.flush();
+    assert.equal(afterSync.fired, false);
+    assert.equal(calls.length, 0);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+    waker.close();
+  }
+});

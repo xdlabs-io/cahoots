@@ -7,6 +7,7 @@ import {
   BRIDGE_DATA_BEGIN,
   BRIDGE_DATA_END,
   appendBridgeEntry,
+  appendGeminiBridgeEntry,
   computeEntryHash,
   formatBridgeDeltaText,
   markBridgeRead,
@@ -461,6 +462,38 @@ test('stampLegacyBridgeEntries keeps IDs stable across monthly rollover + waterm
     assert.equal(afterRollover.entries.length, 1);
     assert.equal(afterRollover.entries[0].id, 'B-000016');
     assert.equal(afterRollover.entries[0].title, 'Post-rollover update');
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test('appendGeminiBridgeEntry always writes From Antigravity (Gemini) + writer metadata; appendBridgeEntry requires sender', async () => {
+  const tmp = makeTmpDir();
+  try {
+    const bridgeFile = path.join(tmp, 'claude-antigravity-bridge.md');
+    await assert.rejects(
+      () => appendBridgeEntry({ bridgeFile, title: 'No Sender', body: 'Should fail.' }),
+      /sender is required/
+    );
+
+    const written = await appendGeminiBridgeEntry({
+      bridgeFile,
+      title: 'Verified Gemini Result',
+      body: 'Clean body.',
+      now: '2026-11-22T22:00:00Z'
+    });
+    assert.equal(written.sender, 'From Antigravity (Gemini)');
+    assert.equal(written.writer, 'gemini');
+
+    const raw = fs.readFileSync(bridgeFile, 'utf8');
+    assert.ok(raw.includes('From Antigravity (Gemini): Verified Gemini Result'));
+    assert.ok(raw.includes('<!-- cahoots-writer: gemini -->'));
+
+    const parsed = parseBridgeMarkdown(raw);
+    assert.equal(parsed.length, 1);
+    assert.equal(parsed[0].bot, 'gemini');
+    assert.equal(parsed[0].writer, 'gemini');
+    assert.equal(parsed[0].body, 'Clean body.');
   } finally {
     fs.rmSync(tmp, { recursive: true, force: true });
   }

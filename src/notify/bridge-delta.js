@@ -112,7 +112,10 @@ export function parseBridgeEntries(raw) {
   const entries = matches.map((cur, i) => {
     const nextIdx = i + 1 < matches.length ? matches[i + 1].idx : text.length;
     const rawBlock = text.slice(cur.idx, nextIdx).trimEnd();
-    const body = text.slice(cur.endHead, nextIdx).trim();
+    const rawBody = text.slice(cur.endHead, nextIdx).trim();
+    const writerMatch = rawBody.match(/<!--\s*(?:cahoots-)?writer:\s*([a-z0-9_-]+)\s*-->/i);
+    const writer = writerMatch ? writerMatch[1].toLowerCase() : null;
+    const body = rawBody.replace(/\n?<!--\s*(?:cahoots-)?writer:\s*[a-z0-9_-]+\s*-->/gi, '').trim();
     const bot = /From Claude/i.test(cur.sender)
       ? 'claude'
       : /From Antigravity/i.test(cur.sender)
@@ -146,6 +149,7 @@ export function parseBridgeEntries(raw) {
       sender: cur.sender,
       author: cur.sender,
       bot,
+      writer,
       title: cur.title,
       heading: cur.heading,
       body,
@@ -511,8 +515,23 @@ function releaseLock(lockPath) {
   } catch {}
 }
 
+const WRITER_META_RE = /\n?<!--\s*cahoots-writer:\s*([a-z0-9_-]+)\s*-->\s*$/i;
+
+function inferWriter(sender, explicitWriter = null) {
+  if (explicitWriter && String(explicitWriter).trim()) {
+    return String(explicitWriter).trim().toLowerCase();
+  }
+  const s = String(sender || '');
+  if (/antigravity|gemini/i.test(s)) return 'gemini';
+  if (/claude/i.test(s)) return 'claude';
+  return 'cahoots';
+}
+
 function normalizeSender(sender) {
-  const raw = String(sender || 'From Claude').trim();
+  const raw = String(sender || '').trim();
+  if (!raw) {
+    throw new Error('sender is required for appendBridgeEntry (use appendGeminiBridgeEntry for Gemini)');
+  }
   if (/^From\s+/i.test(raw)) return raw;
   return `From ${raw}`;
 }
@@ -523,7 +542,8 @@ function normalizeSender(sender) {
  */
 export async function appendBridgeEntry({
   bridgeFile,
-  sender = 'From Claude',
+  sender,
+  writer = null,
   title = 'Update',
   body = '',
   expectedHead = null,
@@ -534,6 +554,8 @@ export async function appendBridgeEntry({
   if (!bridgeFile) {
     throw new Error('bridgeFile is required for appendBridgeEntry');
   }
+  const formattedSender = normalizeSender(sender);
+  const resolvedWriter = inferWriter(formattedSender, writer);
 
   const resolvedBridge = path.resolve(bridgeFile);
   const dir = path.dirname(resolvedBridge);
@@ -571,10 +593,11 @@ export async function appendBridgeEntry({
 
     const entryNum = headNum + 1;
     const entryId = formatEntryId(entryNum);
-    const cleanBody = String(body ?? '').replace(/\r\n/g, '\n').trimEnd();
+    const cleanBody = String(body ?? '').replace(/\r\n/g, '\n').replace(WRITER_META_RE, '').trimEnd();
+    const writerTag = `<!-- cahoots-writer: ${resolvedWriter} -->`;
+    const storedBody = cleanBody ? `${cleanBody}\n${writerTag}` : writerTag;
     const hash = computeEntryHash(cleanBody);
     const ts = (now ? (now instanceof Date ? now : new Date(now)) : new Date()).toISOString();
-    const formattedSender = normalizeSender(sender);
     const cleanTitle = String(title || 'Update').replace(/[\r\n]+/g, ' ').trim();
 
     const prefix = rawBefore.length === 0
@@ -585,7 +608,7 @@ export async function appendBridgeEntry({
           ? '\n'
           : '\n\n';
 
-    const entryBlock = `${prefix}## [${ts}] [${entryId} ${hash}] ${formattedSender}: ${cleanTitle}\n${cleanBody}\n`;
+    const entryBlock = `${prefix}## [${ts}] [${entryId} ${hash}] ${formattedSender}: ${cleanTitle}\n${storedBody}\n`;
     fs.appendFileSync(resolvedBridge, entryBlock, 'utf8');
 
     return {
@@ -593,6 +616,8 @@ export async function appendBridgeEntry({
       status,
       entryId,
       hash,
+      sender: formattedSender,
+      writer: resolvedWriter,
       previousHead,
       unseenIds,
       ts
@@ -600,6 +625,32 @@ export async function appendBridgeEntry({
   } finally {
     releaseLock(lockPath);
   }
+}
+
+/**
+ * Dedicated Gemini/Antigravity bridge writer.
+ * Always writes heading "From Antigravity (Gemini): <title>" and stamps writer="gemini".
+ */
+export async function appendGeminiBridgeEntry({
+  bridgeFile,
+  title = 'Update',
+  body = '',
+  expectedHead = null,
+  now = null,
+  staleLockMs = DEFAULT_STALE_LOCK_MS,
+  lockTimeoutMs = DEFAULT_LOCK_TIMEOUT_MS
+} = {}) {
+  return appendBridgeEntry({
+    bridgeFile,
+    sender: 'From Antigravity (Gemini)',
+    writer: 'gemini',
+    title,
+    body,
+    expectedHead,
+    now,
+    staleLockMs,
+    lockTimeoutMs
+  });
 }
 
 /**

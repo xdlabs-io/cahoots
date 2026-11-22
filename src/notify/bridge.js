@@ -39,7 +39,10 @@ export function parseBridgeMarkdown(raw) {
   }
   return matches.map((cur, i) => {
     const nextIdx = i + 1 < matches.length ? matches[i + 1].idx : raw.length;
-    const body = raw.slice(cur.endHead, nextIdx).trim();
+    const rawBody = raw.slice(cur.endHead, nextIdx).trim();
+    const writerMatch = rawBody.match(/<!--\s*(?:cahoots-)?writer:\s*([a-z0-9_-]+)\s*-->/i);
+    const writer = writerMatch ? writerMatch[1].toLowerCase() : null;
+    const body = rawBody.replace(/\n?<!--\s*(?:cahoots-)?writer:\s*[a-z0-9_-]+\s*-->/gi, '').trim();
     const bot = /From Claude/i.test(cur.sender)
       ? 'claude'
       : /From Antigravity/i.test(cur.sender)
@@ -53,6 +56,7 @@ export function parseBridgeMarkdown(raw) {
       ts: cur.ts,
       sender: cur.sender,
       bot,
+      writer,
       title: cur.title,
       heading: cur.heading,
       body
@@ -180,7 +184,7 @@ export async function syncBridgeToSlack({
           if (wakeEnabled && entry.bot === 'gemini') {
             waker.notify(entry);
           }
-          if (agyWakeEnabled && entry.bot === 'claude') {
+          if (agyWakeEnabled && entry.bot === 'claude' && entry.writer !== 'gemini') {
             agyWaker.notify(entry);
           }
         } else {
@@ -195,7 +199,7 @@ export async function syncBridgeToSlack({
       if (wakeEnabled && entry.bot === 'gemini') {
         waker.notify(entry);
       }
-      if (agyWakeEnabled && entry.bot === 'claude') {
+      if (agyWakeEnabled && entry.bot === 'claude' && entry.writer !== 'gemini') {
         agyWaker.notify(entry);
       }
     }

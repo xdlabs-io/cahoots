@@ -10,12 +10,23 @@ function isTruthyFlag(val) {
   return s === '1' || s === 'true' || s === 'yes' || s === 'on';
 }
 
+function isGeminiAuthored(entry) {
+  const writer = String(entry?.writer ?? entry?.author ?? entry?.source ?? '').trim().toLowerCase();
+  if (writer === 'gemini' || writer === 'antigravity') return true;
+  const body = String(entry?.body ?? '');
+  if (/<!--\s*(?:cahoots-)?writer:\s*(?:gemini|antigravity)\s*-->/i.test(body)) return true;
+  return false;
+}
+
 function extractClaudeHeading(entryOrHeading) {
   if (typeof entryOrHeading === 'string') {
     const firstLine = entryOrHeading.split(/\r?\n/)[0].trim();
     return firstLine || null;
   }
   if (!entryOrHeading || typeof entryOrHeading !== 'object') {
+    return null;
+  }
+  if (isGeminiAuthored(entryOrHeading)) {
     return null;
   }
   if (entryOrHeading.bot !== 'claude') {
@@ -43,7 +54,7 @@ export function buildAgyWakePrompt({ bridgeFile, headingLine }) {
     '2. If there are no unread From Claude entries, stop immediately.',
     '3. Handle read-only verification checks, status questions, or explicitly operator-approved tasks using live evidence.',
     '4. Guardrails: NEVER restart host services, deploy to production, force-push, delete files outside a repo, roll over the live bridge, or read private credential stores without the operator\'s explicit approval. Mark anything needing approval with "NEEDS HUMAN:".',
-    '5. Append a stamped reply via appendBridgeEntry({ bridgeFile, sender: "From Antigravity (Gemini)", ... }) and advance Gemini\'s watermark via markBridgeRead({ bridgeFile, reader: "gemini", entryId: headId }).'
+    '5. Append a stamped reply via appendGeminiBridgeEntry({ bridgeFile, title, body, expectedHead }) from src/notify/bridge-delta.js and advance Gemini\'s watermark via markBridgeRead({ bridgeFile, reader: "gemini", entryId: headId }).'
   ].join('\n');
 }
 
