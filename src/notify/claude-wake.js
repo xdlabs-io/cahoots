@@ -1,5 +1,4 @@
-export const DEFAULT_CLAUDE_ROUTINE_FIRE_URL =
-  'https://api.anthropic.com/v1/claude_code/routines/trig_01DmJLwo7aKh4yY2hS4h8FP9/fire';
+export const DEFAULT_CLAUDE_ROUTINE_FIRE_URL = '';
 export const DEFAULT_DEBOUNCE_MS = 120_000;
 export const DEFAULT_MAX_PER_HOUR = 20;
 export const DEFAULT_TIMEOUT_MS = 5_000;
@@ -56,7 +55,7 @@ export function createClaudeWaker({
   let fireTimestamps = [];
 
   function isEnabled() {
-    return Boolean(token);
+    return Boolean(token && url);
   }
 
   function pruneWindow(now) {

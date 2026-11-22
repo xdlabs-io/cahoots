@@ -74,7 +74,7 @@ test('agy-wake: ignores Gemini and Cahoots entries; fires only on Claude entries
   assert.equal(calls[0].opts.shell, false);
   assert.equal(calls[0].opts.cwd, 'C:\\Projects');
   assert.ok(calls[0].args[1].includes('Check $(whoami) && `rm -rf` ; "quoted"'));
-  assert.ok(calls[0].args[1].includes('NEVER restart ThinkStation services'));
+  assert.ok(calls[0].args[1].includes('NEVER restart host services'));
 });
 
 test('agy-wake: single-flight queues concurrent Claude entry until active run exits', async () => {

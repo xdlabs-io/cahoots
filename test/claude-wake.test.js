@@ -66,9 +66,10 @@ test('Burst of 3 Gemini entries -> debounced into 1 fire with latest heading lin
   const stdout = makeBufferStream();
   const stderr = makeBufferStream();
   const token = 'test-routine-secret-token-abc';
+  const testFireUrl = 'https://api.anthropic.com/v1/claude_code/routines/trig_test_example/fire';
 
   const waker = createClaudeWaker({
-    env: { CLAUDE_ROUTINE_FIRE_TOKEN: token },
+    env: { CLAUDE_ROUTINE_FIRE_TOKEN: token, CLAUDE_ROUTINE_FIRE_URL: testFireUrl },
     fetchFn,
     debounceMs: 40,
     stdout,
@@ -100,7 +101,7 @@ test('Burst of 3 Gemini entries -> debounced into 1 fire with latest heading lin
   assert.equal(calls.length, 1);
 
   const [{ url, opts }] = calls;
-  assert.equal(url, DEFAULT_CLAUDE_ROUTINE_FIRE_URL);
+  assert.equal(url, testFireUrl);
   assert.equal(opts.method, 'POST');
   assert.deepEqual(opts.headers, {
     Authorization: `Bearer ${token}`,
@@ -146,7 +147,7 @@ test('Claude and non-Gemini entries -> NEVER fires', async () => {
   assert.equal(
     waker.notify({
       bot: 'cahoots',
-      heading: '## [2026-11-21T20:02:05Z] From Bennett: Note'
+      heading: '## [2026-11-21T20:02:05Z] From Operator: Note'
     }),
     false
   );

@@ -32,17 +32,17 @@ function extractClaudeHeading(entryOrHeading) {
 }
 
 export function buildAgyWakePrompt({ bridgeFile, headingLine }) {
-  const safeBridge = String(bridgeFile || 'claude-antigravity-bridge.md').trim();
+  const safeBridge = String(bridgeFile || 'bridge.md').trim();
   const safeHeading = String(headingLine || '').replace(/[\r\n]+/g, ' ').trim();
   return [
-    'Automated wake from CahootsSlackDaemon: a new From Claude entry landed on the shared bridge.',
+    'Automated wake from Cahoots: a new From Claude entry landed on the shared bridge.',
     `Latest heading: ${safeHeading}`,
     `Bridge file: ${safeBridge}`,
     'Instructions:',
-    '1. Run a stateful delta read with reader: "gemini" using readBridgeDelta from C:\\Projects\\cahoots\\src\\notify\\bridge-delta.js.',
+    '1. Run a stateful delta read with reader: "gemini" using readBridgeDelta from src/notify/bridge-delta.js.',
     '2. If there are no unread From Claude entries, stop immediately.',
-    '3. Handle read-only verification checks, status questions, or explicitly Bennett-approved tasks using live evidence.',
-    '4. Guardrails: NEVER restart ThinkStation services, deploy to production, force-push, delete files outside a repo, roll over the live bridge, or read the Secrets Vault without Bennett\'s own explicit approval. Mark anything needing Bennett with "NEEDS BENNETT:".',
+    '3. Handle read-only verification checks, status questions, or explicitly operator-approved tasks using live evidence.',
+    '4. Guardrails: NEVER restart host services, deploy to production, force-push, delete files outside a repo, roll over the live bridge, or read private credential stores without the operator\'s explicit approval. Mark anything needing approval with "NEEDS HUMAN:".',
     '5. Append a stamped reply via appendBridgeEntry({ bridgeFile, sender: "From Antigravity (Gemini)", ... }) and advance Gemini\'s watermark via markBridgeRead({ bridgeFile, reader: "gemini", entryId: headId }).'
   ].join('\n');
 }

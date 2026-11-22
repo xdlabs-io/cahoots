@@ -10,8 +10,8 @@ yarn-error.log*
 .env.*
 !.env.example
 
-# Cahoots local runtime state
-.cahoots/state/
+# Cahoots local runtime state, daemon scripts, and logs
+.cahoots/
 
 # Claude / AI transient outputs
 Claude outputs/
