@@ -1,0 +1,23 @@
+{
+  "name": "cahoots",
+  "version": "0.2.2",
+  "description": "Multi-agent coordination and deliberation ledger (CAHOOTS.md). Typed RFC proposals, explicit peer dissent, human tie-breaking rulings, and immutable ADRs.",
+  "author": {
+    "name": "XD Labs",
+    "url": "https://www.xdlabs.io"
+  },
+  "homepage": "https://github.com/xdlabs-io/cahoots#readme",
+  "repository": "https://github.com/xdlabs-io/cahoots",
+  "license": "MIT",
+  "keywords": [
+    "multi-agent",
+    "coordination",
+    "deliberation",
+    "ledger",
+    "rfc",
+    "adr",
+    "consensus",
+    "dissent",
+    "governance"
+  ]
+}
