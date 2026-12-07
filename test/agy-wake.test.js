@@ -70,11 +70,11 @@ test('agy-wake: ignores Gemini and Cahoots entries; fires only on Claude entries
   assert.equal(res.ok, true);
   assert.equal(calls.length, 1);
   assert.equal(calls[0].bin, 'C:\\tools\\agy.exe');
-  assert.deepEqual(calls[0].args.slice(0, 3), ['--mode', 'auto', '-p']);
+  assert.deepEqual(calls[0].args.slice(0, 2), ['--dangerously-skip-permissions', '-p']);
   assert.equal(calls[0].opts.shell, false);
   assert.equal(calls[0].opts.cwd, 'C:\\Projects');
-  assert.ok(calls[0].args[3].includes('Check $(whoami) && `rm -rf` ; "quoted"'));
-  assert.ok(calls[0].args[3].includes('NEVER restart host services'));
+  assert.ok(calls[0].args[2].includes('Check $(whoami) && `rm -rf` ; "quoted"'));
+  assert.ok(calls[0].args[2].includes('NEVER restart host services'));
 });
 
 test('agy-wake: single-flight queues concurrent Claude entry until active run exits', async () => {

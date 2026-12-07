@@ -50,11 +50,11 @@ export function buildAgyWakePrompt({ bridgeFile, headingLine }) {
     `Latest heading: ${safeHeading}`,
     `Bridge file: ${safeBridge}`,
     'Instructions:',
-    '1. Run a stateful delta read with reader: "gemini" using readBridgeDelta from src/notify/bridge-delta.js.',
+    '1. Run a stateful delta read with reader: "gemini" using readBridgeDelta from C:\\Projects\\cahoots\\src\\notify\\bridge-delta.js.',
     '2. If there are no unread From Claude entries, stop immediately.',
     '3. Handle read-only verification checks, status questions, or explicitly operator-approved tasks using live evidence.',
     '4. Guardrails: NEVER restart host services, deploy to production, force-push, delete files outside a repo, roll over the live bridge, or read private credential stores without the operator\'s explicit approval. Mark anything needing approval with "NEEDS HUMAN:".',
-    '5. Append a stamped reply via appendGeminiBridgeEntry({ bridgeFile, title, body, expectedHead }) from src/notify/bridge-delta.js and advance Gemini\'s watermark via markBridgeRead({ bridgeFile, reader: "gemini", entryId: headId }).'
+    '5. Append a stamped reply via appendBridgeEntry({ bridgeFile, sender: "From Antigravity (Gemini, ThinkStation)", writer: "gemini", title, body, expectedHead }) from C:\\Projects\\cahoots\\src\\notify\\bridge-delta.js and advance Gemini\'s watermark via await markBridgeRead({ bridgeFile, reader: "gemini", entryId: appended.entryId }).'
   ].join('\n');
 }
 
@@ -77,7 +77,7 @@ export function createAgyWaker({
   const enabled = isTruthyFlag(env?.CAHOOTS_AGY_WAKE);
   const bin = String(env?.CAHOOTS_AGY_BIN || 'agy').trim() || 'agy';
   const cwd = String(env?.CAHOOTS_AGY_CWD || '').trim() || process.cwd();
-  const mode = String(env?.CAHOOTS_AGY_MODE || 'auto').trim() || 'auto';
+  const mode = String(env?.CAHOOTS_AGY_MODE || '').trim();
 
   let timer = null;
   let pendingHeading = null;
@@ -141,17 +141,29 @@ export function createAgyWaker({
       };
 
       let child;
+      const spawnArgs = mode
+        ? ['--mode', mode, '-p', prompt]
+        : ['--dangerously-skip-permissions', '-p', prompt];
       try {
-        child = spawnFn(bin, ['--mode', mode, '-p', prompt], {
+        child = spawnFn(bin, spawnArgs, {
           cwd,
           shell: false,
-          stdio: 'ignore',
+          stdio: ['ignore', 'pipe', 'pipe'],
           windowsHide: true
         });
       } catch (err) {
         stderr?.write?.(`[cahoots:agy-wake] Failed to spawn ${bin}: ${err.message}\n`);
         return done({ fired: false, ok: false, error: err.message });
       }
+
+      let outBuf = '';
+      let errBuf = '';
+      child.stdout?.on?.('data', chunk => {
+        if (outBuf.length < 2000) outBuf += String(chunk).slice(0, 2000 - outBuf.length);
+      });
+      child.stderr?.on?.('data', chunk => {
+        if (errBuf.length < 2000) errBuf += String(chunk).slice(0, 2000 - errBuf.length);
+      });
 
       activeChild = child;
       stdout?.write?.(`[cahoots:agy-wake] Spawned ${bin} -p for Claude bridge entry\n`);
@@ -181,6 +193,12 @@ export function createAgyWaker({
       });
 
       child.once?.('close', code => {
+        if (errBuf.trim()) {
+          stderr?.write?.(`[cahoots:agy-wake] ${bin} stderr: ${errBuf.trim().slice(0, 500)}\n`);
+        }
+        if (outBuf.trim()) {
+          stdout?.write?.(`[cahoots:agy-wake] ${bin} stdout: ${outBuf.trim().slice(0, 500)}\n`);
+        }
         if (code === 0) {
           stdout?.write?.(`[cahoots:agy-wake] ${bin} run completed (code=0)\n`);
           onFinish(true, { code });
