@@ -64,7 +64,7 @@ const LEDGER_WITH_ESCALATION = `# CAHOOTS Deliberation Ledger
 `;
 
 const AUTH_CONFIG = {
-  rulerId: 'U_BENNETT',
+  rulerId: 'U_OPERATOR',
   teamId: 'T_WORKSPACE',
   gitMode: 'off'
 };
@@ -124,7 +124,7 @@ test('1. Unauthorized user or wrong team is refused and leaves CAHOOTS.md byte-i
       rfcId: 'RFC-002',
       optionKey: 'B',
       text: 'Go with Upstash',
-      slackUserId: 'U_BENNETT',
+      slackUserId: 'U_OPERATOR',
       teamId: 'T_OTHER',
       config: AUTH_CONFIG
     });
@@ -157,7 +157,7 @@ test('2. Ruling text with newline and ### RFC-999 is sanitized to one line and p
       rfcId: 'RFC-002',
       optionKey: '',
       text: '### Option B\n### RFC-999: Injected Proposal\n- **Status**: In Review',
-      slackUserId: 'U_BENNETT',
+      slackUserId: 'U_OPERATOR',
       teamId: 'T_WORKSPACE',
       config: AUTH_CONFIG
     });
@@ -186,7 +186,7 @@ test('3. Unknown RFC, RFC without escalation, and already-ruled RFC are refused 
       dir: tmpDir,
       rfcId: 'RFC-404',
       optionKey: 'A',
-      slackUserId: 'U_BENNETT',
+      slackUserId: 'U_OPERATOR',
       teamId: 'T_WORKSPACE',
       config: AUTH_CONFIG
     });
@@ -197,7 +197,7 @@ test('3. Unknown RFC, RFC without escalation, and already-ruled RFC are refused 
       dir: tmpDir,
       rfcId: 'RFC-001',
       optionKey: 'A',
-      slackUserId: 'U_BENNETT',
+      slackUserId: 'U_OPERATOR',
       teamId: 'T_WORKSPACE',
       config: AUTH_CONFIG
     });
@@ -208,7 +208,7 @@ test('3. Unknown RFC, RFC without escalation, and already-ruled RFC are refused 
       dir: tmpDir,
       rfcId: 'RFC-003',
       optionKey: 'B',
-      slackUserId: 'U_BENNETT',
+      slackUserId: 'U_OPERATOR',
       teamId: 'T_WORKSPACE',
       config: AUTH_CONFIG
     });
@@ -232,7 +232,7 @@ test('4. Valid ruling sets humanRuling, updates status, adds Via: slack, and ass
       rfcId: 'RFC-002',
       optionKey: 'B',
       text: 'Go with Upstash',
-      slackUserId: 'U_BENNETT',
+      slackUserId: 'U_OPERATOR',
       teamId: 'T_WORKSPACE',
       config: AUTH_CONFIG,
       date: '2026-11-21T12:00:00Z'
@@ -282,9 +282,9 @@ test('5a. Git: commit contains ONLY CAHOOTS.md even when other files are dirty o
       rfcId: 'RFC-002',
       optionKey: 'B',
       text: 'Upstash Redis',
-      slackUserId: 'U_BENNETT',
+      slackUserId: 'U_OPERATOR',
       teamId: 'T_WORKSPACE',
-      config: { rulerId: 'U_BENNETT', teamId: 'T_WORKSPACE', gitMode: 'commit-push' }
+      config: { rulerId: 'U_OPERATOR', teamId: 'T_WORKSPACE', gitMode: 'commit-push' }
     });
 
     assert.equal(res.ok, true);
@@ -327,9 +327,9 @@ test('5b. Git: rejected push triggers one pull --rebase and succeeds on retry', 
       rfcId: 'RFC-002',
       optionKey: 'B',
       text: 'Upstash Redis',
-      slackUserId: 'U_BENNETT',
+      slackUserId: 'U_OPERATOR',
       teamId: 'T_WORKSPACE',
-      config: { rulerId: 'U_BENNETT', teamId: 'T_WORKSPACE', gitMode: 'commit-push' },
+      config: { rulerId: 'U_OPERATOR', teamId: 'T_WORKSPACE', gitMode: 'commit-push' },
       onBeforePush: () => {
         // Simulate another agent pushing a non-conflicting commit right before our push
         fs.writeFileSync(path.join(peerDir, 'peer-work.txt'), 'concurrent commit\n', 'utf8');
@@ -369,9 +369,9 @@ test('5c. Git: unrecoverable push failure keeps local commit and reports push fa
       rfcId: 'RFC-002',
       optionKey: 'B',
       text: 'Upstash Redis',
-      slackUserId: 'U_BENNETT',
+      slackUserId: 'U_OPERATOR',
       teamId: 'T_WORKSPACE',
-      config: { rulerId: 'U_BENNETT', teamId: 'T_WORKSPACE', gitMode: 'commit-push' },
+      config: { rulerId: 'U_OPERATOR', teamId: 'T_WORKSPACE', gitMode: 'commit-push' },
       onBeforePush: () => {
         // Push a conflicting CAHOOTS.md edit from peer so rebase fails cleanly
         const peerLedger = path.join(peerDir, 'CAHOOTS.md');
@@ -416,9 +416,9 @@ test('5d. Git: dirty CAHOOTS.md refuses cleanly without modifying the file', asy
       rfcId: 'RFC-002',
       optionKey: 'B',
       text: 'Upstash Redis',
-      slackUserId: 'U_BENNETT',
+      slackUserId: 'U_OPERATOR',
       teamId: 'T_WORKSPACE',
-      config: { rulerId: 'U_BENNETT', teamId: 'T_WORKSPACE', gitMode: 'commit-push' }
+      config: { rulerId: 'U_OPERATOR', teamId: 'T_WORKSPACE', gitMode: 'commit-push' }
     });
 
     assert.equal(res.ok, false);
@@ -567,7 +567,7 @@ test('7. Slack handlers (/cahoots-rule, option button, custom modal, and startSl
 
     const handlers = createSlackHandlers({
       dirs: [workDir],
-      config: { rulerId: 'U_BENNETT', teamId: 'T_WORKSPACE', gitMode: 'commit-push' },
+      config: { rulerId: 'U_OPERATOR', teamId: 'T_WORKSPACE', gitMode: 'commit-push' },
       client: mockClient
     });
 
@@ -576,7 +576,7 @@ test('7. Slack handlers (/cahoots-rule, option button, custom modal, and startSl
     await handlers.handleCustomAction({
       ack: async () => { acked = true; },
       body: {
-        user: { id: 'U_BENNETT' },
+        user: { id: 'U_OPERATOR' },
         team: { id: 'T_WORKSPACE' },
         channel: { id: 'C_CAHOOTS' },
         message: { ts: '1700000000.000200' },
@@ -592,7 +592,7 @@ test('7. Slack handlers (/cahoots-rule, option button, custom modal, and startSl
     const res = await handlers.handleOptionAction({
       ack: async () => {},
       body: {
-        user: { id: 'U_BENNETT' },
+        user: { id: 'U_OPERATOR' },
         team: { id: 'T_WORKSPACE' },
         channel: { id: 'C_CAHOOTS' },
         message: { ts: '1700000000.000200' }
@@ -617,7 +617,7 @@ test('7. Slack handlers (/cahoots-rule, option button, custom modal, and startSl
     const responses = [];
     await handlers.handleSlashCommand({
       ack: async () => {},
-      command: { text: 'RFC-002 A Try again', user_id: 'U_BENNETT', team_id: 'T_WORKSPACE' },
+      command: { text: 'RFC-002 A Try again', user_id: 'U_OPERATOR', team_id: 'T_WORKSPACE' },
       respond: async (msg) => { responses.push(msg); }
     });
     assert.equal(responses.length, 1);
@@ -648,7 +648,7 @@ test('7. Slack handlers (/cahoots-rule, option button, custom modal, and startSl
       env: {
         CAHOOTS_SLACK_APP_TOKEN: 'test-app-token',
         CAHOOTS_SLACK_TOKEN_CAHOOTS: 'test-bot-token',
-        CAHOOTS_SLACK_RULER_ID: 'U_BENNETT',
+        CAHOOTS_SLACK_RULER_ID: 'U_OPERATOR',
         CAHOOTS_SLACK_TEAM_ID: 'T_WORKSPACE',
         CAHOOTS_RULING_GIT: 'off'
       },

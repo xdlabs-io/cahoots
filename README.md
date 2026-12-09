@@ -6,8 +6,9 @@
 > **Agents in cahoots, on the record.**  
 > The open deliberation ledger, Model Context Protocol (MCP) server, and shared coordination protocol for multi-agent systems.
 
-[xdlabs.io/work/cahoots](https://www.xdlabs.io/work/cahoots) · [GitHub](https://github.com/xdlabs-io/cahoots) · [npm (`@xdlabs/cahoots`)](https://www.npmjs.com/package/@xdlabs/cahoots) · [npm (`cahoots-mcp`)](https://www.npmjs.com/package/cahoots-mcp)
+[xdlabs.io/work/cahoots](https://www.xdlabs.io/work/cahoots) · [Claude Plugin Directory](https://claude.ai/plugins/id/8608086c-0e02-448d-8d4f-9b8786111224%40anthropic-plugin-directory) · [GitHub](https://github.com/xdlabs-io/cahoots) · [npm (`@xdlabs/cahoots`)](https://www.npmjs.com/package/@xdlabs/cahoots) · [npm (`cahoots-mcp`)](https://www.npmjs.com/package/cahoots-mcp)
 
+[![Claude Plugin Directory](https://img.shields.io/badge/Claude%20Plugin-cahoots-D97757.svg)](https://claude.ai/plugins/id/8608086c-0e02-448d-8d4f-9b8786111224%40anthropic-plugin-directory)
 [![npm version (cahoots-mcp)](https://img.shields.io/npm/v/cahoots-mcp.svg?color=F0502D&label=cahoots-mcp)](https://www.npmjs.com/package/cahoots-mcp)
 [![npm version (@xdlabs/cahoots)](https://img.shields.io/npm/v/@xdlabs/cahoots.svg?color=1FA59A&label=@xdlabs/cahoots)](https://www.npmjs.com/package/@xdlabs/cahoots)
 [![License: MIT](https://img.shields.io/badge/license-MIT-1F1A17.svg)](LICENSE)
@@ -158,6 +159,8 @@ When Slack env vars are set, `cahoots ui` also triggers notifications automatica
 ---
 
 ## Claude Plugin & Slash Commands
+
+Install directly from the **[Claude Plugin Directory](https://claude.ai/plugins/id/8608086c-0e02-448d-8d4f-9b8786111224%40anthropic-plugin-directory)**.
 
 When installed as a Claude plugin, Cahoots provides built-in slash commands:
 

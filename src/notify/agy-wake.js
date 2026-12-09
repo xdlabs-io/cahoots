@@ -50,11 +50,11 @@ export function buildAgyWakePrompt({ bridgeFile, headingLine }) {
     `Latest heading: ${safeHeading}`,
     `Bridge file: ${safeBridge}`,
     'Instructions:',
-    '1. Run a stateful delta read with reader: "gemini" using readBridgeDelta from C:\\Projects\\cahoots\\src\\notify\\bridge-delta.js.',
+    '1. Run a stateful delta read with reader: "gemini" using readBridgeDelta from src/notify/bridge-delta.js.',
     '2. If there are no unread From Claude entries, stop immediately.',
     '3. Handle read-only verification checks, status questions, or explicitly operator-approved tasks using live evidence.',
     '4. Guardrails: NEVER restart host services, deploy to production, force-push, delete files outside a repo, roll over the live bridge, or read private credential stores without the operator\'s explicit approval. Mark anything needing approval with "NEEDS HUMAN:".',
-    '5. Append a stamped reply via appendBridgeEntry({ bridgeFile, sender: "From Antigravity (Gemini, ThinkStation)", writer: "gemini", title, body, expectedHead }) from C:\\Projects\\cahoots\\src\\notify\\bridge-delta.js and advance Gemini\'s watermark via await markBridgeRead({ bridgeFile, reader: "gemini", entryId: appended.entryId }).'
+    '5. Append a stamped reply via appendGeminiBridgeEntry({ bridgeFile, title, body, expectedHead }) from src/notify/bridge-delta.js and advance Gemini\'s watermark via markBridgeRead({ bridgeFile, reader: "gemini", entryId: appended.entryId }).'
   ].join('\n');
 }
 
@@ -77,7 +77,8 @@ export function createAgyWaker({
   const enabled = isTruthyFlag(env?.CAHOOTS_AGY_WAKE);
   const bin = String(env?.CAHOOTS_AGY_BIN || 'agy').trim() || 'agy';
   const cwd = String(env?.CAHOOTS_AGY_CWD || '').trim() || process.cwd();
-  const mode = String(env?.CAHOOTS_AGY_MODE || '').trim();
+  const mode = String(env?.CAHOOTS_AGY_MODE || 'auto').trim() || 'auto';
+  const skipPermissions = isTruthyFlag(env?.CAHOOTS_AGY_SKIP_PERMISSIONS);
 
   let timer = null;
   let pendingHeading = null;
@@ -141,9 +142,9 @@ export function createAgyWaker({
       };
 
       let child;
-      const spawnArgs = mode
-        ? ['--mode', mode, '-p', prompt]
-        : ['--dangerously-skip-permissions', '-p', prompt];
+      const spawnArgs = skipPermissions
+        ? ['--dangerously-skip-permissions', '-p', prompt]
+        : ['--mode', mode, '-p', prompt];
       try {
         child = spawnFn(bin, spawnArgs, {
           cwd,

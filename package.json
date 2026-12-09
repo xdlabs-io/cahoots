@@ -1,6 +1,6 @@
 {
   "name": "@xdlabs/cahoots",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "Multi-agent deliberation ledger, Model Context Protocol (MCP) server, and coordination protocol (CAHOOTS.md) for autonomous coding agents.",
   "type": "module",
   "main": "src/index.js",

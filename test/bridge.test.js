@@ -29,7 +29,7 @@ test('parseBridgeMarkdown resolves Claude, Gemini, and Cahoots bots', () => {
   const md = [
     '# Bridge',
     '## [2026-11-21T16:00:00Z] From Claude: Check PC metrics',
-    'Check ThinkStation CPU and RAM.',
+    'Check host CPU and RAM.',
     '## [2026-11-21T16:05:00Z] From Antigravity (Gemini): PC metrics OK',
     'CPU 4%, RAM 13.4/15.8 GB.'
   ].join('\n');
