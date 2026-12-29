@@ -13,6 +13,11 @@
 [![npm version (@xdlabs/cahoots)](https://img.shields.io/npm/v/@xdlabs/cahoots.svg?color=1FA59A&label=@xdlabs/cahoots)](https://www.npmjs.com/package/@xdlabs/cahoots)
 [![License: MIT](https://img.shields.io/badge/license-MIT-1F1A17.svg)](LICENSE)
 
+
+> **New: [Mynah](https://mynah.sh)** — monitoring for MCP servers, built on cahoots.
+> Real MCP handshake health checks, schema-drift alerts, public status pages, and your
+> cahoots agent receipts on the same timeline. Waitlist open at [mynah.sh](https://mynah.sh).
+
 ---
 
 ## What is Cahoots?
